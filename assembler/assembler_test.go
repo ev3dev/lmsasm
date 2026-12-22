@@ -132,7 +132,7 @@ func TestBasicLit(t *testing.T) {
 		l := r.Lit.(*ast.BasicLit)
 		switch l.Kind {
 		case token.INT:
-			inst, err = emitIntConst(l.Value, "", bytecodes.ParamTypeInt32, r.quirks)
+			inst, err = emitIntConst(l.Value, "", bytecodes.ParamTypeInt32)
 			if err != nil {
 				t.Fatalf("error from emitIntConst: %v", err)
 			}

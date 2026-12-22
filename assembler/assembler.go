@@ -31,133 +31,132 @@ func NewAssembler(fs *token.FileSet, file *ast.File) *Assembler {
 	return &Assembler{fs: fs, file: file}
 }
 
-func resolveConstInt(expr ast.Expr) (value int32, err error) {
+// resolveConstInt evaluates a constant integer expression.
+func resolveConstInt(expr ast.Expr) (int32, error) {
 	switch e := expr.(type) {
 	case *ast.BadExpr:
-		err = errors.New("Bad expression")
+		return 0, errors.New("bad expression")
 	case *ast.BasicLit:
-		switch e.Kind {
-		case token.INT:
-			var i int64
-			i, err = strconv.ParseInt(e.Value, 0, 32)
-			value = int32(i)
-		default:
-			err = errors.New("Expecting integer literal")
+		if e.Kind != token.INT {
+			return 0, errors.New("expecting integer literal")
 		}
+		i, err := strconv.ParseInt(e.Value, 0, 32)
+		if err != nil {
+			return 0, err
+		}
+		return int32(i), nil
 	case *ast.Ident:
-		if e.Obj == nil {
-			err = errors.New("Unknown identifier in expression")
-			return
-		}
-		switch e.Obj.Kind {
-		case ast.Con:
-			switch c := e.Obj.Data.(type) {
-			case bytecodes.Define:
-				switch v := c.Value.(type) {
-				case int:
-					value = int32(v)
-				default:
-					err = errors.New("Expecting integer identifier")
-				}
-			case bytecodes.EnumMember:
-				value = c.Value
-			case nil:
-				if d, ok := e.Obj.Decl.(*ast.DefineSpec); ok {
-					value, err = resolveConstInt(d.Value)
-				} else {
-					err = errors.New("Constant identifier is missing declaration")
-				}
-			default:
-				err = errors.New("Unknown constant")
-			}
-		default:
-			err = errors.New("Expecting constant identifier")
-		}
+		return resolveConstIntIdent(e)
 	case *ast.ParenExpr:
-		value, err = resolveConstInt(e.X)
+		return resolveConstInt(e.X)
 	case *ast.BinaryExpr:
-		var x, y int32
-		x, err = resolveConstInt(e.X)
+		x, err := resolveConstInt(e.X)
 		if err != nil {
-			return
+			return 0, err
 		}
-		y, err = resolveConstInt(e.Y)
+		y, err := resolveConstInt(e.Y)
 		if err != nil {
-			return
+			return 0, err
 		}
 		switch e.Op {
 		case token.ADD:
-			value = int32(x + y)
+			return x + y, nil
 		case token.SUB:
-			value = int32(x - y)
+			return x - y, nil
 		case token.MUL:
-			value = int32(x * y)
+			return x * y, nil
 		case token.QUO:
 			if y == 0 {
-				err = errors.New("Division by zero")
-				return
+				return 0, errors.New("division by zero")
 			}
-			value = int32(x / y)
+			return x / y, nil
 		default:
-			err = errors.New("Unknown binary operator")
+			return 0, errors.New("unknown binary operator")
 		}
 	default:
-		err = errors.New("Expecting constant expression")
+		return 0, errors.New("expecting constant expression")
 	}
-
-	return
 }
 
-func getValueSpecSize(spec *ast.ValueSpec) (size int32, err error) {
+func resolveConstIntIdent(ident *ast.Ident) (int32, error) {
+	if ident.Obj == nil {
+		return 0, errors.New("unknown identifier in expression")
+	}
+	if ident.Obj.Kind != ast.Con {
+		return 0, errors.New("expecting constant identifier")
+	}
+	switch c := ident.Obj.Data.(type) {
+	case bytecodes.Define:
+		v, ok := c.Value.(int)
+		if !ok {
+			return 0, errors.New("expecting integer identifier")
+		}
+		return int32(v), nil
+	case bytecodes.EnumMember:
+		return c.Value, nil
+	case nil:
+		d, ok := ident.Obj.Decl.(*ast.DefineSpec)
+		if !ok {
+			return 0, errors.New("constant identifier is missing declaration")
+		}
+		return resolveConstInt(d.Value)
+	default:
+		return 0, errors.New("unknown constant")
+	}
+}
+
+// valueSpecSize returns the size of a variable in bytes.
+func valueSpecSize(spec *ast.ValueSpec) (int32, error) {
 	switch spec.Type {
 	case token.DATA8:
-		size = 1
+		return 1, nil
 	case token.DATA16, token.HANDLE:
-		size = 2
+		return 2, nil
 	case token.DATA32, token.DATAF:
-		size = 4
+		return 4, nil
 	case token.ARRAY8, token.DATAS:
-		size, err = resolveConstInt(spec.Length)
+		return arraySize(spec.Length, 1)
 	case token.ARRAY16:
-		size, err = resolveConstInt(spec.Length)
-		if err == nil && size > math.MaxInt32/2 {
-			err = errors.New("Array is too big")
-		}
-		size *= 2
+		return arraySize(spec.Length, 2)
 	case token.ARRAY32, token.ARRAYF:
-		size, err = resolveConstInt(spec.Length)
-		if err == nil && size > math.MaxInt32/4 {
-			err = errors.New("Array is too big")
-		}
-		size *= 4
+		return arraySize(spec.Length, 4)
 	default:
-		err = fmt.Errorf("Unknown value data type '%v'", spec.Type)
+		return 0, fmt.Errorf("unknown value data type %q", spec.Type)
 	}
-
-	return
 }
 
-func getParamSpecSize(spec *ast.ParamSpec) (size int32, err error) {
+// arraySize returns the size in bytes of an array with the given number of
+// elements.
+func arraySize(length ast.Expr, elementSize int32) (int32, error) {
+	n, err := resolveConstInt(length)
+	if err != nil {
+		return 0, err
+	}
+	if n > math.MaxInt32/elementSize {
+		return 0, errors.New("array is too big")
+	}
+	return n * elementSize, nil
+}
+
+// paramSpecSize returns the size of a subcall parameter in bytes.
+func paramSpecSize(spec *ast.ParamSpec) (int32, error) {
 	switch spec.Type {
 	case token.IN_8, token.OUT_8, token.IO_8:
-		size = 1
+		return 1, nil
 	case token.IN_16, token.OUT_16, token.IO_16, token.IN_H, token.OUT_H, token.IO_H:
-		size = 2
+		return 2, nil
 	case token.IN_32, token.OUT_32, token.IO_32, token.IN_F, token.OUT_F, token.IO_F:
-		size = 4
+		return 4, nil
 	case token.IN_S, token.OUT_S, token.IO_S:
-		size, err = resolveConstInt(spec.Length)
+		return resolveConstInt(spec.Length)
 	default:
-		err = fmt.Errorf("Unknown parameter data type '%v'", spec.Type)
+		return 0, fmt.Errorf("unknown parameter data type %q", spec.Type)
 	}
-
-	return
 }
 
-func align(val int32, size int32) int32 {
-	a := int32(size)
-	val += a - 1
-	return a * (val / a)
+// align rounds val up to the next multiple of size.
+func align(val, size int32) int32 {
+	return (val + size - 1) / size * size
 }
 
 // Flags for the first byte of each parameter. These are the same as the
@@ -218,79 +217,84 @@ func emitParamType(typ token.ParamType) *Instruction {
 	case token.IO_S:
 		v = 0xc4
 	default:
-		panic("Unexpected token.ParamType")
+		panic("unexpected token.ParamType")
 	}
 
 	return emitUint8(v, "param type")
 }
 
-func emitUint8(value uint8, desc string) *Instruction {
-	return &Instruction{
-		Bytes: []byte{value},
-		size:  1,
-		Desc:  desc,
-	}
+// newInstruction creates a new instruction from already encoded bytes.
+func newInstruction(b []byte, desc string) *Instruction {
+	return &Instruction{Bytes: b, size: int32(len(b)), Desc: desc}
 }
 
+func emitUint8(value uint8, desc string) *Instruction {
+	return newInstruction([]byte{value}, desc)
+}
+
+// lcBytes encodes i using the smallest possible size.
 func lcBytes(flag byte, i int32) []byte {
-	buf := new(bytes.Buffer)
 	switch {
 	case -32 < i && i < 32:
-		buf.WriteByte(primparShort | flag | (byte(i) & primparValue))
+		return []byte{primparShort | flag | (byte(i) & primparValue)}
 	case -128 < i && i < 128:
-		buf.WriteByte(primparLong | flag | primpar1Byte)
-		buf.WriteByte(byte(i))
+		return []byte{primparLong | flag | primpar1Byte, byte(i)}
 	case -32768 < i && i < 32768:
-		buf.WriteByte(primparLong | flag | primpar2Bytes)
-		binary.Write(buf, binary.LittleEndian, int16(i))
+		return lc2Bytes(flag, int16(i))
 	default:
-		buf.WriteByte(primparLong | flag | primpar4Bytes)
-		binary.Write(buf, binary.LittleEndian, int32(i))
+		return lc4Bytes(flag, uint32(i))
 	}
-
-	return buf.Bytes()
 }
 
-func emitIntConst(value, qualifier string, paramType bytecodes.ParamType, quirks QuirkFlags) (*Instruction, error) {
-	i, err := strconv.ParseInt(value, 0, 32)
-	b := lcBytes(primparConst, int32(i))
-	if err != nil {
-		// Allow unsigned int, but only for hex literals
-		if strings.HasPrefix(value, "0x") {
-			u, err := strconv.ParseUint(value, 0, 32)
-			if err != nil {
-				return nil, err
-			}
-			binary.LittleEndian.PutUint32(b[1:], uint32(u))
-		} else {
-			return nil, err
-		}
-	}
+// lc2Bytes encodes i using the 16-bit format.
+func lc2Bytes(flag byte, i int16) []byte {
+	return binary.LittleEndian.AppendUint16([]byte{primparLong | flag | primpar2Bytes}, uint16(i))
+}
 
+// lc4Bytes encodes u using the 32-bit format.
+func lc4Bytes(flag byte, u uint32) []byte {
+	return binary.LittleEndian.AppendUint32([]byte{primparLong | flag | primpar4Bytes}, u)
+}
+
+// checkIntParam checks that the encoded integer b can be used as an argument
+// for a parameter of type paramType. kind describes the value.
+func checkIntParam(b []byte, paramType bytecodes.ParamType, kind string) error {
+	var maxLen int
 	switch paramType {
 	case bytecodes.ParamTypeInt8, bytecodes.ParamTypeNumberParams:
-		if b[0]&primparLong != 0 {
-			if b[0]&primparBytes != primpar1Byte {
-				return nil, fmt.Errorf("Integer value is too big for %v", paramType)
-			}
-		}
+		maxLen = 2
 	case bytecodes.ParamTypeInt16:
-		if b[0]&primparLong != 0 {
-			if b[0]&primparBytes == primpar4Bytes {
-				return nil, fmt.Errorf("Integer value is too big for %v", paramType)
-			}
-		}
+		maxLen = 3
 	case bytecodes.ParamTypeInt32, bytecodes.ParamTypeVariable:
-		// OK
+		maxLen = 5
 	default:
-		return nil, fmt.Errorf("Using int constant for non-integer parameter %v", paramType)
+		return fmt.Errorf("using %s constant for non-integer parameter %v", kind, paramType)
+	}
+	if len(b) > maxLen {
+		return fmt.Errorf("%s value is too big for %v", kind, paramType)
+	}
+	return nil
+}
+
+func emitIntConst(value, qualifier string, paramType bytecodes.ParamType) (*Instruction, error) {
+	var b []byte
+	if i, err := strconv.ParseInt(value, 0, 32); err == nil {
+		b = lcBytes(primparConst, int32(i))
+	} else if strings.HasPrefix(value, "0x") {
+		// Allow unsigned int, but only for hex literals
+		u, err := strconv.ParseUint(value, 0, 32)
+		if err != nil {
+			return nil, err
+		}
+		b = lc4Bytes(primparConst, uint32(u))
+	} else {
+		return nil, err
 	}
 
-	return &Instruction{
-		Bytes: b,
-		size:  int32(len(b)),
-		Desc:  qualifier + " int",
-	}, nil
+	if err := checkIntParam(b, paramType, "int"); err != nil {
+		return nil, err
+	}
+	return newInstruction(b, qualifier+" int"), nil
 }
 
 func emitFloatConst(value, qualifier string, paramType bytecodes.ParamType, quirks QuirkFlags) (*Instruction, error) {
@@ -303,26 +307,18 @@ func emitFloatConst(value, qualifier string, paramType bytecodes.ParamType, quir
 	case bytecodes.ParamTypeFloat, bytecodes.ParamTypeVariable:
 		// OK
 	default:
-		return nil, fmt.Errorf("Using float constant for non-float parameter %v", paramType)
+		return nil, fmt.Errorf("using float constant for non-float parameter %v", paramType)
 	}
 
+	bits := math.Float32bits(float32(f))
 	var b []byte
 	if quirks&OptimizeFloatConst != 0 {
-		i := int32(math.Float32bits(float32(f)))
-		b = lcBytes(primparConst, i)
+		b = lcBytes(primparConst, int32(bits))
 	} else {
 		// EV3-G quirk - 0.0F is always emitted as long value
-		buf := new(bytes.Buffer)
-		buf.WriteByte(primparLong | primparConst | primpar4Bytes)
-		binary.Write(buf, binary.LittleEndian, float32(f))
-		b = buf.Bytes()
+		b = lc4Bytes(primparConst, bits)
 	}
-
-	return &Instruction{
-		Bytes: b,
-		size:  int32(len(b)),
-		Desc:  qualifier + " float",
-	}, nil
+	return newInstruction(b, qualifier+" float"), nil
 }
 
 // unescaper replaces the escape sequences in string literals. All sequences are
@@ -345,79 +341,40 @@ func emitStringConst(value, qualifier string, paramType bytecodes.ParamType) (*I
 	case bytecodes.ParamTypeInt8:
 		// TODO: ev3.yml needs to be updated to differentiate between PAR8 and array of PAR8
 	default:
-		return nil, fmt.Errorf("Using string constant for non-string parameter %v", paramType)
+		return nil, fmt.Errorf("using string constant for non-string parameter %v", paramType)
 	}
 
-	buf := new(bytes.Buffer)
-	buf.WriteByte(byte(primparLong | primparConst | primparStringOld))
-	buf.WriteString(unescaper.Replace(value))
-	buf.WriteByte(0) // null terminator
-
-	return &Instruction{
-		Bytes: buf.Bytes(),
-		size:  int32(buf.Len()),
-		Desc:  qualifier + " string",
-	}, nil
+	b := []byte{primparLong | primparConst | primparStringOld}
+	b = append(b, unescaper.Replace(value)...)
+	b = append(b, 0) // null terminator
+	return newInstruction(b, qualifier+" string"), nil
 }
 
 func emitEnum(value int32, paramType bytecodes.ParamType) (*Instruction, error) {
 	b := lcBytes(primparConst, value)
-
-	switch paramType {
-	case bytecodes.ParamTypeInt8, bytecodes.ParamTypeNumberParams:
-		if b[0]&primparLong != 0 {
-			if b[0]&primparBytes != primpar1Byte {
-				return nil, fmt.Errorf("Enum value is too big for %v", paramType)
-			}
-		}
-	case bytecodes.ParamTypeInt16:
-		if b[0]&primparLong != 0 {
-			if b[0]&primparBytes == primpar4Bytes {
-				return nil, fmt.Errorf("Enum value is too big for %v", paramType)
-			}
-		}
-	case bytecodes.ParamTypeInt32, bytecodes.ParamTypeVariable:
-		// OK
-	default:
-		return nil, fmt.Errorf("Using enum constant for non-integer parameter %v", paramType)
+	if err := checkIntParam(b, paramType, "enum"); err != nil {
+		return nil, err
 	}
-
-	return &Instruction{
-		Bytes: b,
-		size:  int32(len(b)),
-		Desc:  "enum",
-	}, nil
+	return newInstruction(b, "enum"), nil
 }
 
 func emitVar(variable variableInfo, global bool, paramType bytecodes.ParamType) (*Instruction, error) {
 	if !valueTypeOk(variable.valueType, paramType) {
-		return nil, fmt.Errorf("Variable type %v does not match parameter type %v",
+		return nil, fmt.Errorf("variable type %v does not match parameter type %v",
 			variable.valueType, paramType)
 	}
 
-	var flag byte
-	var desc string
 	if global {
-		flag = primparGlobal
-		desc = "global var"
-	} else {
-		flag = primparLocal
-		desc = "local var"
+		return newInstruction(lcBytes(primparVariable|primparGlobal, variable.offset), "global var"), nil
 	}
-	b := lcBytes(primparVariable|flag, variable.offset)
-
-	return &Instruction{
-		Bytes: b,
-		size:  int32(len(b)),
-		Desc:  desc,
-	}, nil
+	return newInstruction(lcBytes(primparVariable|primparLocal, variable.offset), "local var"), nil
 }
 
 func emitHandle(variable variableInfo, global bool, paramType bytecodes.ParamType) (*Instruction, error) {
 	if variable.valueType != token.HANDLE {
 		// TODO: additional type checking could be done to ensure this is an array
 		// handle vs. a file handle
-		return nil, errors.New("Expecting HANDLE variable")
+		return nil, errors.New("expecting HANDLE variable")
 	}
 
 	switch paramType {
@@ -426,79 +383,61 @@ func emitHandle(variable variableInfo, global bool, paramType bytecodes.ParamTyp
 	case bytecodes.ParamTypeInt8, bytecodes.ParamTypeInt16, bytecodes.ParamTypeInt32, bytecodes.ParamTypeFloat:
 		// TODO: ev3.yml needs to be updated to differentiate between PAR8 and array of PAR8
 	default:
-		return nil, fmt.Errorf("Cannot use handle for parameter %v", paramType)
+		return nil, fmt.Errorf("cannot use handle for parameter %v", paramType)
 	}
 
-	flags := byte(primparLong | primparVariable | primparHandle)
-	var desc string
+	flags := primparVariable | primparHandle
+	desc := "local handle"
 	if global {
 		flags |= primparGlobal
-		desc = "global"
-	} else {
-		flags |= primparLocal
-		desc = "local"
+		desc = "global handle"
 	}
 
-	buf := new(bytes.Buffer)
+	// unlike other variables, there is no short format for handles
 	if -128 < variable.offset && variable.offset < 128 {
-		buf.WriteByte(flags | primpar1Byte)
-		buf.WriteByte(byte(variable.offset))
-	} else {
-		buf.WriteByte(flags | primpar2Bytes)
-		binary.Write(buf, binary.LittleEndian, int16(variable.offset))
+		return newInstruction([]byte{primparLong | flags | primpar1Byte, byte(variable.offset)}, desc), nil
 	}
-
-	return &Instruction{
-		Bytes: buf.Bytes(),
-		size:  int32(buf.Len()),
-		Desc:  desc + " handle",
-	}, nil
+	return newInstruction(lc2Bytes(flags, int16(variable.offset)), desc), nil
 }
 
 func emitObjCall(obj *ast.ObjDecl) *Instruction {
-	buf := new(bytes.Buffer)
-	buf.Write(lcBytes(primparConst, obj.Index+1))
+	b := lcBytes(primparConst, obj.Index+1)
 	if obj.Tok == token.SUBCALL {
-		buf.WriteByte(obj.ParamCount)
+		b = append(b, obj.ParamCount)
 	}
-
-	return &Instruction{
-		Bytes: buf.Bytes(),
-		size:  int32(buf.Len()),
-		Desc:  "object call",
-	}
+	return newInstruction(b, "object call")
 }
 
 func emitExpr(expr ast.Expr, paramType bytecodes.ParamType, direction bytecodes.Direction,
 	globals, locals map[string]variableInfo, quirks QuirkFlags) (inst *Instruction, err error) {
 	switch e := expr.(type) {
 	case *ast.BadExpr:
-		err = errors.New("Bad expression")
+		err = errors.New("bad expression")
 		return
 	case *ast.Ident:
 		if e.Obj == nil {
-			err = errors.New("Unknown identifier in expression")
+			err = errors.New("unknown identifier in expression")
 			return
 		}
 		switch e.Obj.Kind {
 		case ast.Bad:
-			err = errors.New("Bad identifier")
+			err = errors.New("bad identifier")
 		case ast.Con:
 			if direction != bytecodes.DirectionIn {
-				err = errors.New("Cannot use constant as argument to out parameter")
+				err = errors.New("cannot use constant as argument to out parameter")
 				return
 			}
 			switch c := e.Obj.Data.(type) {
 			case bytecodes.Define:
 				switch v := c.Value.(type) {
 				case int:
-					inst, err = emitIntConst(strconv.Itoa(v), "define", paramType, quirks)
+					inst, err = emitIntConst(strconv.Itoa(v), "define", paramType)
 				case float64:
 					inst, err = emitFloatConst(strconv.FormatFloat(v, 'f', -1, 32), "define", paramType, quirks)
 				case string:
 					inst, err = emitStringConst(v, "define", paramType)
 				default:
-					err = errors.New("Unknown type in bytecode defines")
+					err = errors.New("unknown type in bytecode defines")
 				}
 			case bytecodes.EnumMember:
 				inst, err = emitEnum(c.Value, paramType)
@@ -506,7 +445,7 @@ func emitExpr(expr ast.Expr, paramType bytecodes.ParamType, direction bytecodes.
 				d := e.Obj.Decl.(*ast.DefineSpec)
 				inst, err = emitExpr(d.Value, paramType, direction, globals, locals, quirks)
 			default:
-				err = errors.New("Unknown constant")
+				err = errors.New("unknown constant")
 			}
 		case ast.Obj:
 			o := e.Obj.Decl.(*ast.ObjDecl)
@@ -521,38 +460,38 @@ func emitExpr(expr ast.Expr, paramType bytecodes.ParamType, direction bytecodes.
 			if ok {
 				inst, err = emitVar(info, global, paramType)
 			} else {
-				err = errors.New("Unknown variable")
+				err = errors.New("unknown variable")
 			}
 		case ast.Par:
 			if info, ok := locals[e.Name]; ok {
 				inst, err = emitVar(info, false, paramType)
 			} else {
-				err = errors.New("Unknown parameter")
+				err = errors.New("unknown parameter")
 			}
 		case ast.Op:
-			err = errors.New("Opcode not allowed as argument")
+			err = errors.New("opcode not allowed as argument")
 		case ast.Cmd:
 			cmd := e.Obj.Data.(bytecodes.Command)
-			inst, err = emitIntConst(strconv.Itoa(int(cmd.Value)), "subcommand", bytecodes.ParamTypeInt8, quirks)
+			inst, err = emitIntConst(strconv.Itoa(int(cmd.Value)), "subcommand", bytecodes.ParamTypeInt8)
 		case ast.Lbl:
 			// label bytes will be filled in later
 			inst = &Instruction{size: 3, Desc: "label", label: e}
 		}
 	case *ast.BasicLit:
 		if direction != bytecodes.DirectionIn {
-			err = errors.New("Using literal on out parameter")
+			err = errors.New("using literal on out parameter")
 			return
 		}
 		switch e.Kind {
 		case token.INT:
-			inst, err = emitIntConst(e.Value, "literal", paramType, quirks)
+			inst, err = emitIntConst(e.Value, "literal", paramType)
 		case token.FLOAT:
 			inst, err = emitFloatConst(e.Value, "literal", paramType, quirks)
 		case token.STRING:
 			// e.Value is quoted, so slice to trim the quotes
 			inst, err = emitStringConst(e.Value[1:len(e.Value)-1], "literal", paramType)
 		default:
-			err = errors.New("Bad literal")
+			err = errors.New("bad literal")
 		}
 	case *ast.ParenExpr:
 		inst, err = emitExpr(e.X, paramType, direction, globals, locals, quirks)
@@ -569,10 +508,10 @@ func emitExpr(expr ast.Expr, paramType bytecodes.ParamType, direction bytecodes.
 				if ok {
 					inst, err = emitHandle(info, global, paramType)
 				} else {
-					err = errors.New("Unknown handle")
+					err = errors.New("unknown handle")
 				}
 			} else {
-				err = errors.New("Expecting identifier")
+				err = errors.New("expecting identifier")
 			}
 		case token.BANG:
 			// bang operator lets us pass anything as a parameter - unsafe!
@@ -583,23 +522,23 @@ func emitExpr(expr ast.Expr, paramType bytecodes.ParamType, direction bytecodes.
 			if lit, ok := e.X.(*ast.BasicLit); ok {
 				switch lit.Kind {
 				case token.INT:
-					inst, err = emitIntConst("-"+lit.Value, "literal", paramType, quirks)
+					inst, err = emitIntConst("-"+lit.Value, "literal", paramType)
 				case token.FLOAT:
 					inst, err = emitFloatConst("-"+lit.Value, "literal", paramType, quirks)
 				case token.STRING:
-					err = errors.New("Expecting numeric literal")
+					err = errors.New("expecting numeric literal")
 				}
 			} else {
-				err = errors.New("Expecting literal")
+				err = errors.New("expecting literal")
 			}
 		default:
-			err = errors.New("Unknown unary operator")
+			err = errors.New("unknown unary operator")
 		}
 	case *ast.BinaryExpr:
 		// TODO: should handle types other than int
 		var i int32
 		if i, err = resolveConstInt(e); err == nil {
-			inst, err = emitIntConst(strconv.Itoa(int(i)), "sum", paramType, quirks)
+			inst, err = emitIntConst(strconv.Itoa(int(i)), "sum", paramType)
 		}
 	}
 
@@ -715,7 +654,7 @@ func tokenParamTypeToBytecodeParamType(paramType token.ParamType) (bytecodes.Par
 	case token.IO_H:
 		return bytecodes.ParamTypeHandle, bytecodes.DirectionInOut
 	}
-	panic("Bad token.ParamType")
+	panic("bad token.ParamType")
 }
 
 func valueTypeOk(valueType token.ValueType, paramType bytecodes.ParamType) bool {
@@ -733,7 +672,7 @@ func valueTypeOk(valueType token.ValueType, paramType bytecodes.ParamType) bool 
 	case token.HANDLE:
 		return paramType == bytecodes.ParamTypeHandle || paramType == bytecodes.ParamTypeVariable
 	}
-	panic("Bad token.ValueType")
+	panic("bad token.ValueType")
 }
 
 func tokenParamTypeToTokenValueType(paramType token.ParamType) token.ValueType {
@@ -751,13 +690,13 @@ func tokenParamTypeToTokenValueType(paramType token.ParamType) token.ValueType {
 	case token.IN_H, token.OUT_H, token.IO_H:
 		return token.HANDLE
 	}
-	panic("Bad token.ParamType")
+	panic("bad token.ParamType")
 }
 
 func paramTypes(file *ast.File, expr ast.Expr) ([]token.ParamType, error) {
 	arg, ok := expr.(*ast.Ident)
 	if !ok {
-		return nil, errors.New("First argument must be the name of a subcall")
+		return nil, errors.New("first argument must be the name of a subcall")
 	}
 	for _, decl := range file.Decls {
 		if objDecl, ok := decl.(*ast.ObjDecl); ok && objDecl.Name.Name == arg.Name {
@@ -770,12 +709,12 @@ func paramTypes(file *ast.File, expr ast.Expr) ([]token.ParamType, error) {
 				}
 			}
 			if len(paramTypes) != int(objDecl.ParamCount) {
-				return nil, errors.New("Too many parameters")
+				return nil, errors.New("too many parameters")
 			}
 			return paramTypes, nil
 		}
 	}
-	return nil, errors.New("Missing parameters")
+	return nil, errors.New("missing parameters")
 }
 
 // endsWithCall tests if the last statement in body is a call to op. A label after
@@ -816,7 +755,7 @@ func (a *Assembler) checkDefines() {
 			if ref, ok := ident.Obj.Decl.(*ast.DefineSpec); ok {
 				switch state[ref] {
 				case visiting:
-					a.errors.Add(a.fs.Position(ident.Pos()), fmt.Sprintf("Define %s refers to itself", ref.Name.Name))
+					a.errors.Add(a.fs.Position(ident.Pos()), fmt.Sprintf("define %s refers to itself", ref.Name.Name))
 				case done:
 					// OK
 				default:
@@ -867,11 +806,11 @@ func (a *Assembler) Assemble(options *AssembleOptions) (Program, error) {
 	for _, decl := range a.file.Decls {
 		switch d := decl.(type) {
 		case *ast.BadDecl:
-			a.errors.Add(a.fs.Position(d.Pos()), "Bad declaration")
+			a.errors.Add(a.fs.Position(d.Pos()), "bad declaration")
 		case *ast.GenDecl:
 			switch s := d.Spec.(type) {
 			case *ast.ValueSpec:
-				size, err := getValueSpecSize(s)
+				size, err := valueSpecSize(s)
 				if err != nil {
 					a.errors.Add(a.fs.Position(s.Length.Pos()), err.Error())
 					continue
@@ -882,7 +821,7 @@ func (a *Assembler) Assemble(options *AssembleOptions) (Program, error) {
 				globals[s.Name.Name] = variableInfo{nextGlobal, s.Type}
 				nextGlobal += int32(size)
 			case *ast.ParamSpec:
-				a.errors.Add(a.fs.Position(d.Pos()), "Parameter declaration in global scope")
+				a.errors.Add(a.fs.Position(d.Pos()), "parameter declaration in global scope")
 			}
 		case *ast.ObjDecl:
 			offset := pc
@@ -909,15 +848,15 @@ func (a *Assembler) Assemble(options *AssembleOptions) (Program, error) {
 			start:
 				switch s := stmt.(type) {
 				case *ast.BadStmt:
-					a.errors.Add(a.fs.Position(s.Pos()), "Bad statement")
+					a.errors.Add(a.fs.Position(s.Pos()), "bad statement")
 				case *ast.DeclStmt:
 					switch d2 := s.Decl.(type) {
 					case *ast.BadDecl:
-						a.errors.Add(a.fs.Position(d2.Pos()), "Bad declaration")
+						a.errors.Add(a.fs.Position(d2.Pos()), "bad declaration")
 					case *ast.GenDecl:
 						switch s := d2.Spec.(type) {
 						case *ast.ValueSpec:
-							size, err := getValueSpecSize(s)
+							size, err := valueSpecSize(s)
 							if err != nil {
 								a.errors.Add(a.fs.Position(s.Pos()), err.Error())
 								continue
@@ -931,7 +870,7 @@ func (a *Assembler) Assemble(options *AssembleOptions) (Program, error) {
 							// TODO: should check that parameters are not declared
 							// after the first ObjDecl (and probably before the
 							// first ValueSpce too)
-							size, err := getParamSpecSize(s)
+							size, err := paramSpecSize(s)
 							if err != nil {
 								a.errors.Add(a.fs.Position(s.Pos()), err.Error())
 								continue
@@ -958,7 +897,7 @@ func (a *Assembler) Assemble(options *AssembleOptions) (Program, error) {
 							}
 						}
 					case *ast.ObjDecl:
-						a.errors.Add(a.fs.Position(d2.Pos()), "Nested object declaration not allowed")
+						a.errors.Add(a.fs.Position(d2.Pos()), "nested object declaration not allowed")
 					}
 				case *ast.LabeledStmt:
 					labels[s.Label.Name] = pc
@@ -968,7 +907,7 @@ func (a *Assembler) Assemble(options *AssembleOptions) (Program, error) {
 				case *ast.CallStmt:
 					x := s.Op.Obj
 					if x == nil {
-						a.errors.Add(a.fs.Position(s.Op.Pos()), "Unknown opcode")
+						a.errors.Add(a.fs.Position(s.Op.Pos()), "unknown opcode")
 					} else if x.Kind == ast.Op {
 						opcode := x.Data.(bytecodes.Opcode)
 						i := emitUint8(opcode.Value, "opcode")
@@ -976,7 +915,7 @@ func (a *Assembler) Assemble(options *AssembleOptions) (Program, error) {
 						instructions = append(instructions, i)
 						expectedNumArgs := len(opcode.Params)
 						if expectedNumArgs == 0 && len(s.Args) > 0 {
-							a.errors.Add(a.fs.Position(s.Op.Pos()), fmt.Sprintf("Expecting %v arguments but have %v",
+							a.errors.Add(a.fs.Position(s.Op.Pos()), fmt.Sprintf("expecting %v arguments but have %v",
 								expectedNumArgs, len(s.Args)))
 							continue
 						}
@@ -1042,7 +981,7 @@ func (a *Assembler) Assemble(options *AssembleOptions) (Program, error) {
 										}
 									}
 									if !match {
-										a.errors.Add(a.fs.Position(arg.Pos()), fmt.Sprintf("Bad subparameter for opcode %s", x.Name))
+										a.errors.Add(a.fs.Position(arg.Pos()), fmt.Sprintf("bad subparameter for opcode %s", x.Name))
 									}
 								}
 							}
@@ -1094,11 +1033,11 @@ func (a *Assembler) Assemble(options *AssembleOptions) (Program, error) {
 							}
 						}
 						if expectedNumArgs != len(s.Args) {
-							a.errors.Add(a.fs.Position(s.Op.Pos()), fmt.Sprintf("Expecting %v arguments but have %v",
+							a.errors.Add(a.fs.Position(s.Op.Pos()), fmt.Sprintf("expecting %v arguments but have %v",
 								expectedNumArgs, len(s.Args)))
 						}
 					} else {
-						a.errors.Add(a.fs.Position(s.Op.Pos()), "Expecting opcode")
+						a.errors.Add(a.fs.Position(s.Op.Pos()), "expecting opcode")
 					}
 				}
 			}
@@ -1116,7 +1055,7 @@ func (a *Assembler) Assemble(options *AssembleOptions) (Program, error) {
 				} else {
 					// TODO: would be better to add RBrace token to ast.ObjDecl
 					// and use it's pos here.
-					a.errors.Add(a.fs.Position(d.Pos()), "Missing 'RETURN' in bytecodes")
+					a.errors.Add(a.fs.Position(d.Pos()), "missing 'RETURN' in bytecodes")
 				}
 			}
 
@@ -1129,7 +1068,7 @@ func (a *Assembler) Assemble(options *AssembleOptions) (Program, error) {
 			} else {
 				// TODO: would be better to add RBrace token to ast.ObjDecl
 				// and use it's pos here.
-				a.errors.Add(a.fs.Position(d.Pos()), "Missing 'OBJECT_END' in bytecodes")
+				a.errors.Add(a.fs.Position(d.Pos()), "missing 'OBJECT_END' in bytecodes")
 			}
 
 			// resolve the labels
@@ -1159,7 +1098,7 @@ func (a *Assembler) Assemble(options *AssembleOptions) (Program, error) {
 							i.Bytes = buf.Bytes()
 						}
 					} else {
-						a.errors.Add(a.fs.Position(i.label.Pos()), "Could not find matching label")
+						a.errors.Add(a.fs.Position(i.label.Pos()), "could not find matching label")
 					}
 					i.label = nil
 				}
