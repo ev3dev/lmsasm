@@ -120,6 +120,8 @@ var literals = []literalInfo{
 	{&ast.BasicLit{Kind: token.STRING, Value: "\\r"}, []byte{0x80, 0x0d, 0x00}, 0},
 	{&ast.BasicLit{Kind: token.STRING, Value: "\\t"}, []byte{0x80, 0x09, 0x00}, 0},
 	{&ast.BasicLit{Kind: token.STRING, Value: "\\\\"}, []byte{0x80, 0x5c, 0x00}, 0},
+	{&ast.BasicLit{Kind: token.STRING, Value: `\\n`}, []byte{0x80, 0x5c, 0x6e, 0x00}, 0},
+	{&ast.BasicLit{Kind: token.STRING, Value: `\\\n`}, []byte{0x80, 0x5c, 0x0a, 0x00}, 0},
 	{&ast.BasicLit{Kind: token.STRING, Value: "\\t\\t\\t\\t"}, []byte{0x80, 0x09, 0x09, 0x09, 0x09, 0x00}, 0},
 }
 

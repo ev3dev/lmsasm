@@ -319,6 +319,19 @@ func emitFloatConst(value, qualifier string, paramType bytecodes.ParamType, quir
 	}, nil
 }
 
+// unescaper replaces the escape sequences in string literals. All sequences are
+// handled in a single pass so that the output of one replacement is never
+// mistaken for part of another escape sequence.
+var unescaper = strings.NewReplacer(
+	`\\`, `\`,
+	`\n`, "\n",
+	`\r`, "\r",
+	`\t`, "\t",
+	// lms2012 uses `"` instead of `'` for \q, but this doesn't make
+	// sense because strings are single quoted
+	`\q`, "'",
+)
+
 func emitStringConst(value, qualifier string, paramType bytecodes.ParamType) (*Instruction, error) {
 	switch paramType {
 	case bytecodes.ParamTypeString, bytecodes.ParamTypeVariable:
@@ -331,15 +344,7 @@ func emitStringConst(value, qualifier string, paramType bytecodes.ParamType) (*I
 
 	buf := new(bytes.Buffer)
 	buf.WriteByte(byte(PRIMPAR_LONG | PRIMPAR_CONST | PRIMPAR_STRING_OLD))
-	s := value
-	s = strings.Replace(s, "\\n", "\n", -1)
-	// lms2012 uses `"` instead of `'` for \q, but this doesn't make
-	// sense because strings are single quoted
-	s = strings.Replace(s, "\\q", "'", -1)
-	s = strings.Replace(s, "\\r", "\r", -1)
-	s = strings.Replace(s, "\\t", "\t", -1)
-	s = strings.Replace(s, "\\\\", "\\", -1)
-	buf.WriteString(s)
+	buf.WriteString(unescaper.Replace(value))
 	buf.WriteByte(0) // null terminator
 
 	return &Instruction{
