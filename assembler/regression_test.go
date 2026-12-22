@@ -25,7 +25,7 @@ func assembleString(t *testing.T, code string) (Program, error) {
 	if err != nil {
 		t.Fatalf("failed to parse: %v", err)
 	}
-	return NewAssembler(fs, f).Assemble(&AssembleOptions{})
+	return New(fs, f).Assemble(&AssembleOptions{})
 }
 
 func TestVariableSize(t *testing.T) {

@@ -9,7 +9,7 @@ import (
 )
 
 func TestEv3(t *testing.T) {
-	ev3, err := GetDefs("ev3")
+	ev3, err := Load("ev3")
 	if err != nil {
 		t.Errorf("Error getting ev3 defs: %v", err)
 		return

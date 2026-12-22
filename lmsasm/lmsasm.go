@@ -45,7 +45,7 @@ func main() {
 		log.Fatalln("Error parsing file:", err)
 	}
 
-	a := assembler.NewAssembler(fs, f)
+	a := assembler.New(fs, f)
 	options := assembler.AssembleOptions{Version: uint16(*version), Quirks: assembler.OptimizeFloatConst}
 	if *ev3g {
 		options.Quirks &^= assembler.OptimizeFloatConst

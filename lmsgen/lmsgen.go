@@ -91,7 +91,7 @@ func main() {
 		"compat":     compat,
 	}
 
-	defs, err := bytecodes.GetDefs("ev3")
+	defs, err := bytecodes.Load("ev3")
 	if err != nil {
 		log.Fatalln("Error reading bytecodes:", err)
 	}

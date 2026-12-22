@@ -177,7 +177,7 @@ func TestOfficial(t *testing.T) {
 			continue
 		}
 		t.Log("Assembling", n)
-		a := NewAssembler(fs, f)
+		a := New(fs, f)
 		options := AssembleOptions{Version: 109, Quirks: OptimizeFloatConst}
 		p, err := a.Assemble(&options)
 		if err != nil {
@@ -223,7 +223,7 @@ func TestMissingParameter(t *testing.T) {
 	if err != nil {
 		t.Fatal("Failed to parse file:", err)
 	}
-	a := NewAssembler(fs, f)
+	a := New(fs, f)
 	options := AssembleOptions{}
 	_, err = a.Assemble(&options)
 	if err == nil {
@@ -236,7 +236,7 @@ func TestMissingParameter(t *testing.T) {
 	if err != nil {
 		t.Fatal("Failed to parse file:", err)
 	}
-	a = NewAssembler(fs, f)
+	a = New(fs, f)
 	_, err = a.Assemble(&options)
 	if err != nil {
 		t.Fatalf("Compile should have succeeded: %v", err)
@@ -263,7 +263,7 @@ func TestMissingParameterInCALL(t *testing.T) {
 	if err != nil {
 		t.Fatal("Failed to parse file:", err)
 	}
-	a := NewAssembler(fs, f)
+	a := New(fs, f)
 	options := AssembleOptions{}
 	_, err = a.Assemble(&options)
 	if err == nil {
@@ -276,7 +276,7 @@ func TestMissingParameterInCALL(t *testing.T) {
 	if err != nil {
 		t.Fatal("Failed to parse file:", err)
 	}
-	a = NewAssembler(fs, f)
+	a = New(fs, f)
 	_, err = a.Assemble(&options)
 	if err != nil {
 		t.Fatalf("Compile should have succeeded: %v", err)
@@ -296,7 +296,7 @@ func TestMissingParameterWithSubcommand(t *testing.T) {
 	if err != nil {
 		t.Fatal("Failed to parse file:", err)
 	}
-	a := NewAssembler(fs, f)
+	a := New(fs, f)
 	options := AssembleOptions{}
 	_, err = a.Assemble(&options)
 	if err == nil {
@@ -309,7 +309,7 @@ func TestMissingParameterWithSubcommand(t *testing.T) {
 	if err != nil {
 		t.Fatal("Failed to parse file:", err)
 	}
-	a = NewAssembler(fs, f)
+	a = New(fs, f)
 	_, err = a.Assemble(&options)
 	if err != nil {
 		t.Fatalf("Compile should have succeeded: %v", err)
@@ -331,7 +331,7 @@ func TestMissingParameterWithPARNO(t *testing.T) {
 	if err != nil {
 		t.Fatal("Failed to parse file:", err)
 	}
-	a := NewAssembler(fs, f)
+	a := New(fs, f)
 	options := AssembleOptions{}
 	_, err = a.Assemble(&options)
 	if err == nil {
@@ -344,7 +344,7 @@ func TestMissingParameterWithPARNO(t *testing.T) {
 	if err != nil {
 		t.Fatal("Failed to parse file:", err)
 	}
-	a = NewAssembler(fs, f)
+	a = New(fs, f)
 	_, err = a.Assemble(&options)
 	if err != nil {
 		t.Fatalf("Compile should have succeeded: %v", err)
@@ -366,7 +366,7 @@ func TestMissingParameterWithPARVALUES(t *testing.T) {
 	if err != nil {
 		t.Fatal("Failed to parse file:", err)
 	}
-	a := NewAssembler(fs, f)
+	a := New(fs, f)
 	options := AssembleOptions{}
 	_, err = a.Assemble(&options)
 	if err == nil {
@@ -379,7 +379,7 @@ func TestMissingParameterWithPARVALUES(t *testing.T) {
 	if err != nil {
 		t.Fatal("Failed to parse file:", err)
 	}
-	a = NewAssembler(fs, f)
+	a = New(fs, f)
 	_, err = a.Assemble(&options)
 	if err != nil {
 		t.Fatalf("Compile should have succeeded: %v", err)
@@ -401,7 +401,7 @@ func TestMissingParameterWithSubcommandAndPARNO(t *testing.T) {
 	if err != nil {
 		t.Fatal("Failed to parse file:", err)
 	}
-	a := NewAssembler(fs, f)
+	a := New(fs, f)
 	options := AssembleOptions{}
 	_, err = a.Assemble(&options)
 	if err == nil {
@@ -414,7 +414,7 @@ func TestMissingParameterWithSubcommandAndPARNO(t *testing.T) {
 	if err != nil {
 		t.Fatal("Failed to parse file:", err)
 	}
-	a = NewAssembler(fs, f)
+	a = New(fs, f)
 	_, err = a.Assemble(&options)
 	if err != nil {
 		t.Fatalf("Compile should have succeeded: %v", err)

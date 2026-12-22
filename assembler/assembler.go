@@ -23,13 +23,16 @@ import (
 	"github.com/ev3dev/lmsasm/token"
 )
 
+// Assembler converts a parsed source file to bytecodes.
 type Assembler struct {
 	fs     *token.FileSet
 	file   *ast.File
 	errors scanner.ErrorList
 }
 
-func NewAssembler(fs *token.FileSet, file *ast.File) *Assembler {
+// New creates a new assembler for file. fs must be the file set that was used
+// to parse the file.
+func New(fs *token.FileSet, file *ast.File) *Assembler {
 	return &Assembler{fs: fs, file: file}
 }
 
@@ -540,6 +543,7 @@ func (o *objectAssembler) unaryExpr(e *ast.UnaryExpr, paramType bytecodes.ParamT
 	}
 }
 
+// Program is an assembled program.
 type Program struct {
 	Magic      [4]byte
 	Size       int32
@@ -548,6 +552,7 @@ type Program struct {
 	Objects    []*Object
 }
 
+// Object is an assembled vmthread, subcall or block.
 type Object struct {
 	Offset       int32
 	Owner        uint16
@@ -556,6 +561,7 @@ type Object struct {
 	Instructions []*Instruction
 }
 
+// Instruction is a single opcode or argument.
 type Instruction struct {
 	Bytes []byte
 	size  int32
@@ -579,7 +585,7 @@ type AssembleOptions struct {
 	Quirks  QuirkFlags
 }
 
-// OptimizeLabels reduces the size of offsets to labels to the optimum size
+// optimizeLabels reduces the size of offsets to labels to the optimum size
 // instead of using the default size of 3 bytes. The return value is the total
 // size in which the list of instructions has changed.
 func optimizeLabels(instructions []*Instruction, labels map[string]int32, baseOffset int32) int32 {
