@@ -27,12 +27,8 @@ func enumLookup(e bytecodes.Enum, s bytecodes.SupportType) map[int32]string {
 }
 
 func isString(value any) bool {
-	switch value.(type) {
-	case string:
-		return true
-	default:
-		return false
-	}
+	_, ok := value.(string)
+	return ok
 }
 
 func official() bytecodes.SupportType {
@@ -52,33 +48,15 @@ func main() {
 	out := flag.String("out", "-", `The generated output file. "-" is STDOUT.`)
 	flag.Parse()
 
-	var inFile *os.File
+	var text []byte
+	var err error
 	if *in == "-" {
-		inFile = os.Stdin
+		text, err = io.ReadAll(os.Stdin)
 	} else {
-		var err error
-		inFile, err = os.Open(*in)
-		if err != nil {
-			log.Fatalln("Could not open input file:", err)
-		}
-		defer inFile.Close()
+		text, err = os.ReadFile(*in)
 	}
-
-	text, err := io.ReadAll(inFile)
 	if err != nil {
 		log.Fatalln("Failed to read input:", err)
-	}
-
-	var outFile *os.File
-	if *out == "-" {
-		outFile = os.Stdout
-	} else {
-		var err error
-		outFile, err = os.Create(*out)
-		if err != nil {
-			log.Fatalln("Could not create output file:", err)
-		}
-		defer outFile.Close()
 	}
 
 	funcs := template.FuncMap{
@@ -95,9 +73,23 @@ func main() {
 	if err != nil {
 		log.Fatalln("Error reading bytecodes:", err)
 	}
-	tmpl := template.Must(template.New(*in).Funcs(funcs).Parse(string(text)))
-	err = tmpl.Execute(outFile, defs)
+	tmpl, err := template.New(*in).Funcs(funcs).Parse(string(text))
 	if err != nil {
 		log.Fatalln("Error parsing template:", err)
+	}
+
+	outFile := os.Stdout
+	if *out != "-" {
+		outFile, err = os.Create(*out)
+		if err != nil {
+			log.Fatalln("Could not create output file:", err)
+		}
+	}
+	if err := tmpl.Execute(outFile, defs); err != nil {
+		log.Fatalln("Error executing template:", err)
+	}
+	// Some write errors are not reported until the file is closed.
+	if err := outFile.Close(); err != nil {
+		log.Fatalln("Error writing output:", err)
 	}
 }
