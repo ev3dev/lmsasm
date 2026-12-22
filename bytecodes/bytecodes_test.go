@@ -60,7 +60,7 @@ func TestEv3(t *testing.T) {
 								ParamTypeString, ParamTypeVariable, ParamTypeHandle:
 								// we're good
 							case ParamTypeValues:
-								switch sp.ElementType  {
+								switch sp.ElementType {
 								case ParamTypeInt8, ParamTypeInt16, ParamTypeInt32, ParamTypeFloat:
 									// OK
 								case "":
@@ -74,7 +74,7 @@ func TestEv3(t *testing.T) {
 							default:
 								t.Errorf("Bad param type '%v' for command '%v' in opcode '%v', param '%v", sp.Type, sk, k, sp.Name)
 							}
-							switch sp.Dir  {
+							switch sp.Dir {
 							case DirectionIn, DirectionOut, DirectionInOut:
 								// OK
 							case "":
@@ -86,7 +86,7 @@ func TestEv3(t *testing.T) {
 					}
 				}
 			case ParamTypeValues:
-				switch p.ElementType  {
+				switch p.ElementType {
 				case ParamTypeInt8, ParamTypeInt16, ParamTypeInt32, ParamTypeFloat:
 					// OK
 				case "":
@@ -97,7 +97,7 @@ func TestEv3(t *testing.T) {
 			default:
 				t.Errorf("Bad param type '%v' for opcode '%v', param '%v", p.Type, k, p.Name)
 			}
-			switch p.Dir  {
+			switch p.Dir {
 			case DirectionIn, DirectionOut, DirectionInOut:
 				// OK
 			case "":

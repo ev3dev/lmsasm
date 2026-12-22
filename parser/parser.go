@@ -131,7 +131,6 @@ var unresolved = new(ast.Object)
 // the object it denotes. If no object is found and collectUnresolved is
 // set, x is marked as unresolved and collected in the list of unresolved
 // identifiers.
-//
 func (p *parser) tryResolve(x ast.Expr, collectUnresolved bool) {
 	// nothing to do if x is not an identifier or the blank identifier
 	ident, _ := x.(*ast.Ident)
@@ -279,7 +278,6 @@ func (p *parser) expect(tok token.Token) token.Pos {
 
 // expectClosing is like expect but provides a better error message
 // for the common case of a missing comma before a newline.
-//
 func (p *parser) expectClosing(tok token.Token, context string) token.Pos {
 	if p.tok != tok && p.tok == token.SEMICOLON && p.lit == "\n" {
 		p.error(p.pos, "missing ',' before newline in "+context)
@@ -328,7 +326,6 @@ func assert(cond bool, msg string) {
 
 // syncStmt advances to the next statement.
 // Used for synchronization after an error.
-//
 func syncStmt(p *parser) {
 	for {
 		switch p.tok {
@@ -366,7 +363,6 @@ func syncStmt(p *parser) {
 
 // syncDecl advances to the next declaration.
 // Used for synchronization after an error.
-//
 func syncDecl(p *parser) {
 	for {
 		switch p.tok {
@@ -397,7 +393,6 @@ func syncDecl(p *parser) {
 // token positions are invalid due to parse errors, the resulting end position
 // may be past the file's EOF position, which would lead to panics if used
 // later on.
-//
 func (p *parser) safePos(pos token.Pos) (res token.Pos) {
 	defer func() {
 		if recover() != nil {
@@ -469,7 +464,6 @@ func (p *parser) parseBody() (scope *ast.Scope, paramCount uint8, list []ast.Stm
 // Expressions
 
 // parseExpr may return an expression or a raw type.
-//
 func (p *parser) parseExpr() ast.Expr {
 	if p.trace {
 		defer un(trace(p, "Expr"))

@@ -18,7 +18,6 @@ import (
 // If src != nil, readSource converts src to a []byte if possible;
 // otherwise it returns an error. If src == nil, readSource returns
 // the result of reading the file specified by filename.
-//
 func readSource(filename string, src interface{}) ([]byte, error) {
 	if src != nil {
 		switch s := src.(type) {
@@ -46,13 +45,12 @@ func readSource(filename string, src interface{}) ([]byte, error) {
 // A Mode value is a set of flags (or 0).
 // They control the amount of source code parsed and other optional
 // parser functionality.
-//
 type Mode uint
 
 const (
-	Trace             = 1 << iota      // print a trace of parsed productions
-	DeclarationErrors                  // report declaration errors
-	AllErrors                          // report all errors (not just the first 10 on different lines)
+	Trace             = 1 << iota // print a trace of parsed productions
+	DeclarationErrors             // report declaration errors
+	AllErrors                     // report all errors (not just the first 10 on different lines)
 )
 
 // ParseFile parses the source code of a single Go source file and returns
@@ -73,7 +71,6 @@ const (
 // errors were found, the result is a partial AST (with ast.Bad* nodes
 // representing the fragments of erroneous source code). Multiple errors
 // are returned via a scanner.ErrorList which is sorted by file position.
-//
 func ParseFile(fset *token.FileSet, filename string, src interface{}, scope *ast.Scope, mode Mode) (f *ast.File, err error) {
 	if fset == nil {
 		panic("parser.ParseFile: no token.FileSet provided (fset == nil)")
@@ -120,7 +117,6 @@ func ParseFile(fset *token.FileSet, filename string, src interface{}, scope *ast
 // The arguments have the same meaning as for Parse, but the source must
 // be a valid Go (type or value) expression. Specifically, fset must not
 // be nil.
-//
 func ParseExprFrom(fset *token.FileSet, filename string, src interface{}, mode Mode) (expr ast.Expr, err error) {
 	if fset == nil {
 		panic("parser.ParseExprFrom: no token.FileSet provided (fset == nil)")
@@ -174,7 +170,6 @@ func ParseExprFrom(fset *token.FileSet, filename string, src interface{}, mode M
 // ParseExpr is a convenience function for obtaining the AST of an expression x.
 // The position information recorded in the AST is undefined. The filename used
 // in error messages is the empty string.
-//
 func ParseExpr(x string) (ast.Expr, error) {
 	return ParseExprFrom(token.NewFileSet(), "", []byte(x), 0)
 }
