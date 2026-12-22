@@ -46,32 +46,32 @@ type ParamType string
 
 const (
 	ParamTypeSubparam     ParamType = "SUBP"
-	ParamTypeNumberParams           = "PARNO"
-	ParamTypeLabel                  = "PARLAB"
-	ParamTypeValues                 = "PARVALUES"
-	ParamTypeInt8                   = "PAR8"
-	ParamTypeInt16                  = "PAR16"
-	ParamTypeInt32                  = "PAR32"
-	ParamTypeFloat                  = "PARF"
-	ParamTypeString                 = "PARS"
-	ParamTypeVariable               = "PARV"
-	ParamTypeHandle                 = "PARH"
+	ParamTypeNumberParams ParamType = "PARNO"
+	ParamTypeLabel        ParamType = "PARLAB"
+	ParamTypeValues       ParamType = "PARVALUES"
+	ParamTypeInt8         ParamType = "PAR8"
+	ParamTypeInt16        ParamType = "PAR16"
+	ParamTypeInt32        ParamType = "PAR32"
+	ParamTypeFloat        ParamType = "PARF"
+	ParamTypeString       ParamType = "PARS"
+	ParamTypeVariable     ParamType = "PARV"
+	ParamTypeHandle       ParamType = "PARH"
 )
 
 type Direction string
 
 const (
 	DirectionIn    Direction = "in"
-	DirectionOut             = "out"
-	DirectionInOut           = "inout"
+	DirectionOut   Direction = "out"
+	DirectionInOut Direction = "inout"
 )
 
 type SupportType string
 
 const (
 	SupportTypeOfficial SupportType = "official"
-	SupportTypeXtended              = "xtended"
-	SupportTypeCompat               = "compat"
+	SupportTypeXtended  SupportType = "xtended"
+	SupportTypeCompat   SupportType = "compat"
 )
 
 type Command struct {

@@ -160,25 +160,27 @@ func align(val int32, size int32) int32 {
 	return a * (val / a)
 }
 
+// Flags for the first byte of each parameter. These are the same as the
+// PRIMPAR_* macros in the LMS2012 source code.
 const (
-	PRIMPAR_SHORT      byte = 0x00
-	PRIMPAR_LONG            = 0x80
-	PRIMPAR_CONST           = 0x00
-	PRIMPAR_VARIABLE        = 0x40
-	PRIMPAR_LOCAL           = 0x00
-	PRIMPAR_GLOBAL          = 0x20
-	PRIMPAR_HANDLE          = 0x10
-	PRIMPAR_ADDR            = 0x08
-	PRIMPAR_INDEX           = 0x1F
-	PRIMPAR_CONST_SIGN      = 0x20
-	PRIMPAR_VALUE           = 0x3F
-	PRIMPAR_BYTES           = 0x07
-	PRIMPAR_STRING_OLD      = 0
-	PRIMPAR_1_BYTE          = 1
-	PRIMPAR_2_BYTES         = 2
-	PRIMPAR_4_BYTES         = 3
-	PRIMPAR_STRING          = 4
-	PRIMPAR_LABEL           = 0x20
+	primparShort     byte = 0x00
+	primparLong      byte = 0x80
+	primparConst     byte = 0x00
+	primparVariable  byte = 0x40
+	primparLocal     byte = 0x00
+	primparGlobal    byte = 0x20
+	primparHandle    byte = 0x10
+	primparAddr      byte = 0x08
+	primparIndex     byte = 0x1F
+	primparConstSign byte = 0x20
+	primparValue     byte = 0x3F
+	primparBytes     byte = 0x07
+	primparStringOld byte = 0
+	primpar1Byte     byte = 1
+	primpar2Bytes    byte = 2
+	primpar4Bytes    byte = 3
+	primparString    byte = 4
+	primparLabel     byte = 0x20
 )
 
 func emitParamType(typ token.ParamType) *Instruction {
@@ -234,15 +236,15 @@ func lcBytes(flag byte, i int32) []byte {
 	buf := new(bytes.Buffer)
 	switch {
 	case -32 < i && i < 32:
-		buf.WriteByte(PRIMPAR_SHORT | flag | (byte(i) & PRIMPAR_VALUE))
+		buf.WriteByte(primparShort | flag | (byte(i) & primparValue))
 	case -128 < i && i < 128:
-		buf.WriteByte(PRIMPAR_LONG | flag | PRIMPAR_1_BYTE)
+		buf.WriteByte(primparLong | flag | primpar1Byte)
 		buf.WriteByte(byte(i))
 	case -32768 < i && i < 32768:
-		buf.WriteByte(PRIMPAR_LONG | flag | PRIMPAR_2_BYTES)
+		buf.WriteByte(primparLong | flag | primpar2Bytes)
 		binary.Write(buf, binary.LittleEndian, int16(i))
 	default:
-		buf.WriteByte(PRIMPAR_LONG | flag | PRIMPAR_4_BYTES)
+		buf.WriteByte(primparLong | flag | primpar4Bytes)
 		binary.Write(buf, binary.LittleEndian, int32(i))
 	}
 
@@ -251,7 +253,7 @@ func lcBytes(flag byte, i int32) []byte {
 
 func emitIntConst(value, qualifier string, paramType bytecodes.ParamType, quirks QuirkFlags) (*Instruction, error) {
 	i, err := strconv.ParseInt(value, 0, 32)
-	b := lcBytes(PRIMPAR_CONST, int32(i))
+	b := lcBytes(primparConst, int32(i))
 	if err != nil {
 		// Allow unsigned int, but only for hex literals
 		if strings.HasPrefix(value, "0x") {
@@ -267,14 +269,14 @@ func emitIntConst(value, qualifier string, paramType bytecodes.ParamType, quirks
 
 	switch paramType {
 	case bytecodes.ParamTypeInt8, bytecodes.ParamTypeNumberParams:
-		if b[0]&PRIMPAR_LONG != 0 {
-			if b[0]&PRIMPAR_BYTES != PRIMPAR_1_BYTE {
+		if b[0]&primparLong != 0 {
+			if b[0]&primparBytes != primpar1Byte {
 				return nil, fmt.Errorf("Integer value is too big for %v", paramType)
 			}
 		}
 	case bytecodes.ParamTypeInt16:
-		if b[0]&PRIMPAR_LONG != 0 {
-			if b[0]&PRIMPAR_BYTES == PRIMPAR_4_BYTES {
+		if b[0]&primparLong != 0 {
+			if b[0]&primparBytes == primpar4Bytes {
 				return nil, fmt.Errorf("Integer value is too big for %v", paramType)
 			}
 		}
@@ -307,11 +309,11 @@ func emitFloatConst(value, qualifier string, paramType bytecodes.ParamType, quir
 	var b []byte
 	if quirks&OptimizeFloatConst != 0 {
 		i := int32(math.Float32bits(float32(f)))
-		b = lcBytes(PRIMPAR_CONST, i)
+		b = lcBytes(primparConst, i)
 	} else {
 		// EV3-G quirk - 0.0F is always emitted as long value
 		buf := new(bytes.Buffer)
-		buf.WriteByte(PRIMPAR_LONG | PRIMPAR_CONST | PRIMPAR_4_BYTES)
+		buf.WriteByte(primparLong | primparConst | primpar4Bytes)
 		binary.Write(buf, binary.LittleEndian, float32(f))
 		b = buf.Bytes()
 	}
@@ -347,7 +349,7 @@ func emitStringConst(value, qualifier string, paramType bytecodes.ParamType) (*I
 	}
 
 	buf := new(bytes.Buffer)
-	buf.WriteByte(byte(PRIMPAR_LONG | PRIMPAR_CONST | PRIMPAR_STRING_OLD))
+	buf.WriteByte(byte(primparLong | primparConst | primparStringOld))
 	buf.WriteString(unescaper.Replace(value))
 	buf.WriteByte(0) // null terminator
 
@@ -359,18 +361,18 @@ func emitStringConst(value, qualifier string, paramType bytecodes.ParamType) (*I
 }
 
 func emitEnum(value int32, paramType bytecodes.ParamType) (*Instruction, error) {
-	b := lcBytes(PRIMPAR_CONST, value)
+	b := lcBytes(primparConst, value)
 
 	switch paramType {
 	case bytecodes.ParamTypeInt8, bytecodes.ParamTypeNumberParams:
-		if b[0]&PRIMPAR_LONG != 0 {
-			if b[0]&PRIMPAR_BYTES != PRIMPAR_1_BYTE {
+		if b[0]&primparLong != 0 {
+			if b[0]&primparBytes != primpar1Byte {
 				return nil, fmt.Errorf("Enum value is too big for %v", paramType)
 			}
 		}
 	case bytecodes.ParamTypeInt16:
-		if b[0]&PRIMPAR_LONG != 0 {
-			if b[0]&PRIMPAR_BYTES == PRIMPAR_4_BYTES {
+		if b[0]&primparLong != 0 {
+			if b[0]&primparBytes == primpar4Bytes {
 				return nil, fmt.Errorf("Enum value is too big for %v", paramType)
 			}
 		}
@@ -396,13 +398,13 @@ func emitVar(variable variableInfo, global bool, paramType bytecodes.ParamType) 
 	var flag byte
 	var desc string
 	if global {
-		flag = PRIMPAR_GLOBAL
+		flag = primparGlobal
 		desc = "global var"
 	} else {
-		flag = PRIMPAR_LOCAL
+		flag = primparLocal
 		desc = "local var"
 	}
-	b := lcBytes(PRIMPAR_VARIABLE|flag, variable.offset)
+	b := lcBytes(primparVariable|flag, variable.offset)
 
 	return &Instruction{
 		Bytes: b,
@@ -427,22 +429,22 @@ func emitHandle(variable variableInfo, global bool, paramType bytecodes.ParamTyp
 		return nil, fmt.Errorf("Cannot use handle for parameter %v", paramType)
 	}
 
-	flags := byte(PRIMPAR_LONG | PRIMPAR_VARIABLE | PRIMPAR_HANDLE)
+	flags := byte(primparLong | primparVariable | primparHandle)
 	var desc string
 	if global {
-		flags |= PRIMPAR_GLOBAL
+		flags |= primparGlobal
 		desc = "global"
 	} else {
-		flags |= PRIMPAR_LOCAL
+		flags |= primparLocal
 		desc = "local"
 	}
 
 	buf := new(bytes.Buffer)
 	if -128 < variable.offset && variable.offset < 128 {
-		buf.WriteByte(flags | PRIMPAR_1_BYTE)
+		buf.WriteByte(flags | primpar1Byte)
 		buf.WriteByte(byte(variable.offset))
 	} else {
-		buf.WriteByte(flags | PRIMPAR_2_BYTES)
+		buf.WriteByte(flags | primpar2Bytes)
 		binary.Write(buf, binary.LittleEndian, int16(variable.offset))
 	}
 
@@ -455,7 +457,7 @@ func emitHandle(variable variableInfo, global bool, paramType bytecodes.ParamTyp
 
 func emitObjCall(obj *ast.ObjDecl) *Instruction {
 	buf := new(bytes.Buffer)
-	buf.Write(lcBytes(PRIMPAR_CONST, obj.Index+1))
+	buf.Write(lcBytes(primparConst, obj.Index+1))
 	if obj.Tok == token.SUBCALL {
 		buf.WriteByte(obj.ParamCount)
 	}
@@ -632,8 +634,8 @@ type QuirkFlags uint32
 
 // QuirkFlags values
 const (
-	OptimizeFloatConst       QuirkFlags = 1 << iota // allow float constant values to be smaller than PRIMPAR_LONG | PRIMPAR_CONST | PRIMPAR_4_BYTES
-	OptimizeLabels                                  // allow labels offset constant values to be smaller than PRIMPAR_LONG | PRIMPAR_CONST | PRIMPAR_2_BYTES
+	OptimizeFloatConst       QuirkFlags = 1 << iota // allow float constant values to be smaller than primparLong | primparConst | primpar4Bytes
+	OptimizeLabels                                  // allow labels offset constant values to be smaller than primparLong | primparConst | primpar2Bytes
 	OptimizeDuplicateObjects                        // allow multiple object pointer to point to the same bytecodes
 )
 
@@ -653,7 +655,7 @@ func optimizeLabels(instructions []*Instruction, labels map[string]int32, baseOf
 		if i.label != nil {
 			if offset, ok := labels[i.label.Name]; ok {
 				// see what the actual size of the label is
-				bytes := lcBytes(PRIMPAR_CONST, offset-ipc-i.size)
+				bytes := lcBytes(primparConst, offset-ipc-i.size)
 				diff := i.size - int32(len(bytes))
 				// if the size of the label changed from the previous value then
 				// update the size of this instruction and the offset of all labels
@@ -1148,11 +1150,11 @@ func (a *Assembler) Assemble(options *AssembleOptions) (Program, error) {
 				if i.label != nil {
 					if offset, ok := labels[i.label.Name]; ok {
 						if options.Quirks&OptimizeLabels != 0 {
-							i.Bytes = lcBytes(PRIMPAR_CONST, int32(offset-ipc-i.size))
+							i.Bytes = lcBytes(primparConst, int32(offset-ipc-i.size))
 						} else {
 							// all labels need to be 3 bytes in size
 							buf := new(bytes.Buffer)
-							buf.WriteByte(PRIMPAR_LONG | PRIMPAR_2_BYTES)
+							buf.WriteByte(primparLong | primpar2Bytes)
 							binary.Write(buf, binary.LittleEndian, int16(offset-ipc-3))
 							i.Bytes = buf.Bytes()
 						}
