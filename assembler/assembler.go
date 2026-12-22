@@ -6,6 +6,7 @@
 package assembler
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/binary"
 	"errors"
@@ -1157,74 +1158,54 @@ func (o *objectAssembler) resolveLabels() {
 	}
 }
 
+// programHeader is the file format of the header of a program.
+type programHeader struct {
+	Magic      [4]byte
+	Size       int32
+	Version    uint16
+	NumObjects uint16
+	GlobalSize int32
+}
+
+// objectHeader is the file format of the header of each object.
+type objectHeader struct {
+	Offset    int32
+	Owner     uint16
+	Trigger   int16
+	LocalSize int32
+}
+
 // sizes of the headers in bytes
 const (
 	programHeaderSize = 16
 	objectHeaderSize  = 12
 )
 
+// Write writes the program to w using the .rbf file format.
 func (p *Program) Write(w io.Writer) error {
-	// program header
+	// bufio.Writer remembers the first error, so it is only checked at the end
+	buf := bufio.NewWriter(w)
 
-	_, err := w.Write(p.Magic[:])
-	if err != nil {
-		return err
-	}
-
-	err = binary.Write(w, binary.LittleEndian, p.Size)
-	if err != nil {
-		return err
-	}
-
-	err = binary.Write(w, binary.LittleEndian, p.Version)
-	if err != nil {
-		return err
-	}
-
-	err = binary.Write(w, binary.LittleEndian, int16(len(p.Objects)))
-	if err != nil {
-		return err
-	}
-
-	err = binary.Write(w, binary.LittleEndian, p.GlobalSize)
-	if err != nil {
-		return err
-	}
-
-	// object headers
-
+	binary.Write(buf, binary.LittleEndian, programHeader{
+		Magic:      p.Magic,
+		Size:       p.Size,
+		Version:    p.Version,
+		NumObjects: uint16(len(p.Objects)),
+		GlobalSize: p.GlobalSize,
+	})
 	for _, o := range p.Objects {
-		err = binary.Write(w, binary.LittleEndian, o.Offset)
-		if err != nil {
-			return err
-		}
-
-		err = binary.Write(w, binary.LittleEndian, o.Owner)
-		if err != nil {
-			return err
-		}
-
-		err = binary.Write(w, binary.LittleEndian, o.Trigger)
-		if err != nil {
-			return err
-		}
-
-		err = binary.Write(w, binary.LittleEndian, o.LocalSize)
-		if err != nil {
-			return err
-		}
+		binary.Write(buf, binary.LittleEndian, objectHeader{
+			Offset:    o.Offset,
+			Owner:     o.Owner,
+			Trigger:   o.Trigger,
+			LocalSize: o.LocalSize,
+		})
 	}
-
-	// objects
-
 	for _, o := range p.Objects {
 		for _, i := range o.Instructions {
-			_, err = w.Write(i.Bytes)
-			if err != nil {
-				return err
-			}
+			buf.Write(i.Bytes)
 		}
 	}
 
-	return nil
+	return buf.Flush()
 }
