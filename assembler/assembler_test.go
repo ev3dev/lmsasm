@@ -18,6 +18,21 @@ import (
 	"github.com/ev3dev/lmsasm/token"
 )
 
+// assembleString assembles code using the official EV3 bytecodes.
+func assembleString(t *testing.T, code string) (Program, error) {
+	t.Helper()
+	scope, err := bytecodes.Scope("ev3", bytecodes.SupportTypeOfficial)
+	if err != nil {
+		t.Fatalf("failed to read bytecodes: %v", err)
+	}
+	fs := token.NewFileSet()
+	f, err := parser.ParseFile(fs, "test.lms", code, scope, parser.DeclarationErrors)
+	if err != nil {
+		t.Fatalf("failed to parse: %v", err)
+	}
+	return New(fs, f).Assemble(&AssembleOptions{})
+}
+
 func TestResolveConstIntWithBadExpr(t *testing.T) {
 	expr := ast.BadExpr{}
 	_, err := resolveConstInt(&expr)
@@ -81,8 +96,8 @@ func TestResolveConstIntWithIdentWithConWithDefineSpec(t *testing.T) {
 }
 
 type literalInfo struct {
-	Lit    ast.Expr
-	Bytes  []byte
+	lit    *ast.BasicLit
+	want   []byte
 	quirks QuirkFlags
 }
 
@@ -126,297 +141,258 @@ var literals = []literalInfo{
 }
 
 func TestBasicLit(t *testing.T) {
-	for _, r := range literals {
-		var inst *Instruction
-		var err error
-		l := r.Lit.(*ast.BasicLit)
-		switch l.Kind {
-		case token.INT:
-			inst, err = emitIntConst(l.Value, "", bytecodes.ParamTypeInt32)
+	for _, tt := range literals {
+		t.Run(tt.lit.Kind.String()+" "+tt.lit.Value, func(t *testing.T) {
+			var inst *Instruction
+			var err error
+			switch tt.lit.Kind {
+			case token.INT:
+				inst, err = emitIntConst(tt.lit.Value, "", bytecodes.ParamTypeInt32)
+			case token.FLOAT:
+				inst, err = emitFloatConst(tt.lit.Value, "", bytecodes.ParamTypeFloat, tt.quirks)
+			case token.STRING:
+				inst, err = emitStringConst(tt.lit.Value, "", bytecodes.ParamTypeString)
+			}
 			if err != nil {
-				t.Fatalf("error from emitIntConst: %v", err)
+				t.Fatal(err)
 			}
-		case token.FLOAT:
-			inst, err = emitFloatConst(l.Value, "", bytecodes.ParamTypeFloat, r.quirks)
-			if err != nil {
-				t.Fatalf("error from emitFloatConst: %v", err)
+			if !bytes.Equal(inst.Bytes, tt.want) {
+				t.Errorf("got % x, want % x", inst.Bytes, tt.want)
 			}
-		case token.STRING:
-			inst, err = emitStringConst(l.Value, "", bytecodes.ParamTypeString)
-			if err != nil {
-				t.Fatalf("error from emitStringConst: %v", err)
-			}
-		}
-		if len(inst.Bytes) == len(r.Bytes) {
-			for i, x := range inst.Bytes {
-				if x != r.Bytes[i] {
-					t.Errorf("bad bytes for '%v' at index %v:\nexpecting 0x%02x but got 0x%02x", l.Value, i, r.Bytes[i], x)
-				}
-			}
-		} else {
-			t.Errorf("bad byte length for '%v': expecting %v but got %v", l.Value, len(r.Bytes), len(inst.Bytes))
-		}
+		})
 	}
 }
 
+// The .rbf files contain the expected output for each .lms file.
 func TestOfficial(t *testing.T) {
-	lmsFiles, err := filepath.Glob("testdata/*/*.lms")
+	files, err := filepath.Glob("testdata/*/*.lms")
 	if err != nil {
-		t.Fatal("Failed to glob files:", err)
+		t.Fatal(err)
 	}
-	s, err := bytecodes.Scope("ev3", "official")
+	if len(files) == 0 {
+		t.Fatal("no test files")
+	}
+	scope, err := bytecodes.Scope("ev3", bytecodes.SupportTypeOfficial)
 	if err != nil {
-		t.Fatal("Failed to read bytecodes:", err)
+		t.Fatalf("failed to read bytecodes: %v", err)
 	}
-	for _, n := range lmsFiles {
-		t.Log("Parsing", n)
-		fs := token.NewFileSet()
-		f, err := parser.ParseFile(fs, n, nil, s, parser.DeclarationErrors)
-		if err != nil {
-			t.Error("Failed to parse file:", err)
-			continue
-		}
-		t.Log("Assembling", n)
-		a := New(fs, f)
-		options := AssembleOptions{Version: 109, Quirks: OptimizeFloatConst}
-		p, err := a.Assemble(&options)
-		if err != nil {
-			t.Error("Failed to assemble file:", err)
-			continue
-		}
-		b1 := new(bytes.Buffer)
-		if err = p.Write(b1); err != nil {
-			t.Error("Failed to write bytes:", err)
-			continue
-		}
-		b2, err := os.ReadFile(strings.Replace(n, ".lms", ".rbf", 1))
-		if err != nil {
-			t.Error("Failed to read .rbf file:", err)
-			continue
-		}
-		if b1.Len() != len(b2) {
-			t.Error("Bad size")
-			continue
-		}
-		for i, b := range b1.Bytes() {
-			if b != b2[i] {
-				t.Errorf("Bad byte at 0x%04x - expecting 0x%02x, but was 0x%02x", i, b2[i], b)
-				goto noGood
+	for _, name := range files {
+		t.Run(filepath.Base(name), func(t *testing.T) {
+			fs := token.NewFileSet()
+			f, err := parser.ParseFile(fs, name, nil, scope, parser.DeclarationErrors)
+			if err != nil {
+				t.Fatalf("failed to parse: %v", err)
 			}
-		}
-		t.Log("GOOD!")
-	noGood:
+			p, err := New(fs, f).Assemble(&AssembleOptions{Version: 109, Quirks: OptimizeFloatConst})
+			if err != nil {
+				t.Fatalf("failed to assemble: %v", err)
+			}
+			var buf bytes.Buffer
+			if err := p.Write(&buf); err != nil {
+				t.Fatalf("failed to write: %v", err)
+			}
+			got := buf.Bytes()
+			want, err := os.ReadFile(strings.TrimSuffix(name, ".lms") + ".rbf")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != len(want) {
+				t.Fatalf("got %d bytes, want %d", len(got), len(want))
+			}
+			for i := range got {
+				if got[i] != want[i] {
+					t.Fatalf("byte 0x%04x = 0x%02x, want 0x%02x", i, got[i], want[i])
+				}
+			}
+		})
 	}
 }
 
 func TestMissingParameter(t *testing.T) {
-	code := `vmthread main {
-		DATA8 x
-		CP_EQ8(x,,x)
-	}`
-	s, err := bytecodes.Scope("ev3", "official")
-	if err != nil {
-		t.Fatal("Failed to read bytecodes:", err)
-	}
-	fs := token.NewFileSet()
-	f, err := parser.ParseFile(fs, "test.lms", code, s, parser.DeclarationErrors)
-	if err != nil {
-		t.Fatal("Failed to parse file:", err)
-	}
-	a := New(fs, f)
-	options := AssembleOptions{}
-	_, err = a.Assemble(&options)
-	if err == nil {
-		t.Fatal("Compile should have failed because of missing parameter")
-	}
-
-	// verify that test was valid
-	code = strings.Replace(code, ",,", ",0,", -1)
-	f, err = parser.ParseFile(fs, "test.lms", code, s, parser.DeclarationErrors)
-	if err != nil {
-		t.Fatal("Failed to parse file:", err)
-	}
-	a = New(fs, f)
-	_, err = a.Assemble(&options)
-	if err != nil {
-		t.Fatalf("Compile should have succeeded: %v", err)
-	}
-}
-
-func TestMissingParameterInCALL(t *testing.T) {
-	code := `vmthread main {
-		DATA8 x
-		CALL(sub,x,,x)
-	}
-	
-	subcall sub {
-		IN_8 a
-		IN_8 b
-		IN_8 c
-	}`
-	s, err := bytecodes.Scope("ev3", "official")
-	if err != nil {
-		t.Fatal("Failed to read bytecodes:", err)
-	}
-	fs := token.NewFileSet()
-	f, err := parser.ParseFile(fs, "test.lms", code, s, parser.DeclarationErrors)
-	if err != nil {
-		t.Fatal("Failed to parse file:", err)
-	}
-	a := New(fs, f)
-	options := AssembleOptions{}
-	_, err = a.Assemble(&options)
-	if err == nil {
-		t.Fatal("Compile should have failed because of missing parameter")
-	}
-
-	// verify that test was valid
-	code = strings.Replace(code, ",,", ",0,", -1)
-	f, err = parser.ParseFile(fs, "test.lms", code, s, parser.DeclarationErrors)
-	if err != nil {
-		t.Fatal("Failed to parse file:", err)
-	}
-	a = New(fs, f)
-	_, err = a.Assemble(&options)
-	if err != nil {
-		t.Fatalf("Compile should have succeeded: %v", err)
-	}
-}
-
-func TestMissingParameterWithSubcommand(t *testing.T) {
-	code := `vmthread main {
-		PROGRAM_INFO(OBJ_STOP,,0)
-	}`
-	s, err := bytecodes.Scope("ev3", "official")
-	if err != nil {
-		t.Fatal("Failed to read bytecodes:", err)
-	}
-	fs := token.NewFileSet()
-	f, err := parser.ParseFile(fs, "test.lms", code, s, parser.DeclarationErrors)
-	if err != nil {
-		t.Fatal("Failed to parse file:", err)
-	}
-	a := New(fs, f)
-	options := AssembleOptions{}
-	_, err = a.Assemble(&options)
-	if err == nil {
-		t.Fatal("Compile should have failed because of missing parameter")
-	}
-
-	// verify that test was valid
-	code = strings.Replace(code, ",,", ",0,", -1)
-	f, err = parser.ParseFile(fs, "test.lms", code, s, parser.DeclarationErrors)
-	if err != nil {
-		t.Fatal("Failed to parse file:", err)
-	}
-	a = New(fs, f)
-	_, err = a.Assemble(&options)
-	if err != nil {
-		t.Fatalf("Compile should have succeeded: %v", err)
-	}
-}
-
-func TestMissingParameterWithPARNO(t *testing.T) {
-	code := `vmthread main {
-		DATA8 x
+	tests := []struct {
+		name string
+		code string
+	}{
+		{"opcode", "vmthread main { DATA8 x CP_EQ8(x,,x) }"},
+		{"CALL", "vmthread main { DATA8 x CALL(sub,x,,x) }\nsubcall sub { IN_8 a IN_8 b IN_8 c }"},
+		{"subcommand", "vmthread main { PROGRAM_INFO(OBJ_STOP,,0) }"},
 		// layer, port, type, mode, format, PARNO, ...
-		INPUT_READEXT(0,0,0,0,0,4,x,x,,x)
-	}`
-	s, err := bytecodes.Scope("ev3", "official")
-	if err != nil {
-		t.Fatal("Failed to read bytecodes:", err)
-	}
-	fs := token.NewFileSet()
-	f, err := parser.ParseFile(fs, "test.lms", code, s, parser.DeclarationErrors)
-	if err != nil {
-		t.Fatal("Failed to parse file:", err)
-	}
-	a := New(fs, f)
-	options := AssembleOptions{}
-	_, err = a.Assemble(&options)
-	if err == nil {
-		t.Fatal("Compile should have failed because of missing parameter")
-	}
-
-	// verify that test was valid
-	code = strings.Replace(code, ",,", ",0,", -1)
-	f, err = parser.ParseFile(fs, "test.lms", code, s, parser.DeclarationErrors)
-	if err != nil {
-		t.Fatal("Failed to parse file:", err)
-	}
-	a = New(fs, f)
-	_, err = a.Assemble(&options)
-	if err != nil {
-		t.Fatalf("Compile should have succeeded: %v", err)
-	}
-}
-
-func TestMissingParameterWithPARVALUES(t *testing.T) {
-	code := `vmthread main {
-		ARRAY8 x 2
+		{"PARNO", "vmthread main { DATA8 x INPUT_READEXT(0,0,0,0,0,4,x,x,,x) }"},
 		// DESTINATION, LENGTH, ...
-		INIT_BYTES(x,2,,0)
-	}`
-	s, err := bytecodes.Scope("ev3", "official")
-	if err != nil {
-		t.Fatal("Failed to read bytecodes:", err)
+		{"PARVALUES", "vmthread main { ARRAY8 x 2 INIT_BYTES(x,2,,0) }"},
+		// layer, port, type, mode, PARNO, ...
+		{"subcommand and PARNO", "vmthread main { DATA8 x INPUT_DEVICE(READY_SI,0,0,0,DATA_8,4,x,x,,x) }"},
 	}
-	fs := token.NewFileSet()
-	f, err := parser.ParseFile(fs, "test.lms", code, s, parser.DeclarationErrors)
-	if err != nil {
-		t.Fatal("Failed to parse file:", err)
-	}
-	a := New(fs, f)
-	options := AssembleOptions{}
-	_, err = a.Assemble(&options)
-	if err == nil {
-		t.Fatal("Compile should have failed because of missing parameter")
-	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := assembleString(t, tt.code); err == nil {
+				t.Error("expected an error because of the missing parameter")
+			}
 
-	// verify that test was valid
-	code = strings.Replace(code, ",,", ",0,", -1)
-	f, err = parser.ParseFile(fs, "test.lms", code, s, parser.DeclarationErrors)
-	if err != nil {
-		t.Fatal("Failed to parse file:", err)
-	}
-	a = New(fs, f)
-	_, err = a.Assemble(&options)
-	if err != nil {
-		t.Fatalf("Compile should have succeeded: %v", err)
+			// verify that test was valid
+			code := strings.ReplaceAll(tt.code, ",,", ",0,")
+			if _, err := assembleString(t, code); err != nil {
+				t.Errorf("unexpected error: %v", err)
+			}
+		})
 	}
 }
 
-func TestMissingParameterWithSubcommandAndPARNO(t *testing.T) {
-	code := `vmthread main {
-		DATA8 x
-		// layer, port, type, mode, PARNO, ...
-		INPUT_DEVICE(READY_SI,0,0,0,DATA_8,4,x,x,,x)
-	}`
-	s, err := bytecodes.Scope("ev3", "official")
-	if err != nil {
-		t.Fatal("Failed to read bytecodes:", err)
+func TestVariableSize(t *testing.T) {
+	tests := []struct {
+		decl string
+		want int32
+	}{
+		{"DATA8 x", 1},
+		{"DATA16 x", 2},
+		{"DATA32 x", 4},
+		{"DATAF x", 4},
+		{"HANDLE x", 2},
+		{"DATAS x 10", 10},
+		{"ARRAY8 x 10", 10},
+		{"ARRAY16 x 10", 20},
+		{"ARRAY32 x 10", 40},
+		{"ARRAYF x 10", 40},
 	}
-	fs := token.NewFileSet()
-	f, err := parser.ParseFile(fs, "test.lms", code, s, parser.DeclarationErrors)
-	if err != nil {
-		t.Fatal("Failed to parse file:", err)
+	for _, tt := range tests {
+		t.Run(tt.decl, func(t *testing.T) {
+			p, err := assembleString(t, tt.decl+"\nvmthread main {\n"+tt.decl+"\n}")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p.GlobalSize != tt.want {
+				t.Errorf("global size = %d, want %d", p.GlobalSize, tt.want)
+			}
+			if got := p.Objects[0].LocalSize; got != tt.want {
+				t.Errorf("local size = %d, want %d", got, tt.want)
+			}
+		})
 	}
-	a := New(fs, f)
-	options := AssembleOptions{}
-	_, err = a.Assemble(&options)
-	if err == nil {
-		t.Fatal("Compile should have failed because of missing parameter")
-	}
+}
 
-	// verify that test was valid
-	code = strings.Replace(code, ",,", ",0,", -1)
-	f, err = parser.ParseFile(fs, "test.lms", code, s, parser.DeclarationErrors)
-	if err != nil {
-		t.Fatal("Failed to parse file:", err)
+func TestImplicitReturn(t *testing.T) {
+	const (
+		opReturn    = 0x08
+		opObjectEnd = 0x0a
+	)
+	tests := []struct {
+		name string
+		body string
+		want []byte // the last bytes of the object
+	}{
+		{"empty", "", []byte{0, opReturn, opObjectEnd}},
+		{"no return", "NOP()", []byte{0x01, opReturn, opObjectEnd}},
+		{"explicit return", "NOP() RETURN()", []byte{0x01, opReturn, opObjectEnd}},
+		{"labeled return", "NOP() l: RETURN()", []byte{0x01, opReturn, opObjectEnd}},
+		// argument has same value as the RETURN opcode
+		{"argument is 8", "UI_DRAW(FILLWINDOW,0,0,8)", []byte{0, 0, 8, opReturn, opObjectEnd}},
+		// the jump needs to land on a RETURN
+		{"label after return", "JR(l) RETURN() l:", []byte{opReturn, opReturn, opObjectEnd}},
 	}
-	a = New(fs, f)
-	_, err = a.Assemble(&options)
-	if err != nil {
-		t.Fatalf("Compile should have succeeded: %v", err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p, err := assembleString(t, "subcall s {\n"+tt.body+"\n}")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []byte
+			for _, i := range p.Objects[0].Instructions {
+				got = append(got, i.Bytes...)
+			}
+			if !bytes.HasSuffix(got, tt.want) {
+				t.Errorf("got % x, want suffix % x", got, tt.want)
+			}
+		})
+	}
+}
+
+// These used to crash instead of returning an error.
+func TestInvalidCode(t *testing.T) {
+	tests := []struct {
+		name string
+		code string
+	}{
+		{"argument for opcode without parameters", "vmthread main { NOP(1) }"},
+		{"arguments for opcode without parameters", "vmthread main { NOP(1,2) }"},
+		{"CALL with literal", "vmthread main { CALL(1,2) }"},
+		{"CALL with expression", "vmthread main { CALL((1+2),2) }"},
+		{"divide by zero", "ARRAY8 x (1/0)"},
+		{"define refers to itself", "define x x\nARRAY8 y x"},
+		{"unused define refers to itself", "define x (x + 1)"},
+		{"define refers to itself indirectly", "define x y\ndefine y z\ndefine z x\nvmthread main { UI_WRITE(VALUE8,x) }"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := assembleString(t, tt.code); err == nil {
+				t.Error("expected an error")
+			} else {
+				t.Log(err)
+			}
+		})
+	}
+}
+
+func TestOperatorPrecedence(t *testing.T) {
+	tests := []struct {
+		expr string
+		want int32
+	}{
+		{"(1 + 2 * 3)", 7},
+		{"(2 * 3 + 1)", 7},
+		{"((1 + 2) * 3)", 9},
+		{"(20 - 12 / 4)", 17},
+		{"(10 - 2 - 3)", 5},
+		{"(100 / 10 / 5)", 2},
+		{"(1 + 2 * 3 - 4 / 2)", 5},
+	}
+	for _, tt := range tests {
+		t.Run(tt.expr, func(t *testing.T) {
+			p, err := assembleString(t, "ARRAY8 x "+tt.expr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p.GlobalSize != tt.want {
+				t.Errorf("got %d, want %d", p.GlobalSize, tt.want)
+			}
+		})
+	}
+}
+
+func TestCallArgumentCount(t *testing.T) {
+	tests := []struct {
+		args string
+		ok   bool
+	}{
+		{"s", false},
+		{"s,1", false},
+		{"s,1,2", true},
+		{"s,1,2,3", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.args, func(t *testing.T) {
+			_, err := assembleString(t, "vmthread main { CALL("+tt.args+") }\nsubcall s { IN_8 a IN_8 b }")
+			if ok := err == nil; ok != tt.ok {
+				t.Errorf("got error %v, want ok = %v", err, tt.ok)
+			}
+		})
+	}
+}
+
+func TestOverflow(t *testing.T) {
+	tests := []struct {
+		name string
+		code string
+		ok   bool
+	}{
+		{"biggest array", "ARRAY32 x 0x1fffffff", true},
+		{"array too big", "ARRAY32 x 0x20000000", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := assembleString(t, tt.code)
+			if ok := err == nil; ok != tt.ok {
+				t.Errorf("got error %v, want ok = %v", err, tt.ok)
+			}
+		})
 	}
 }

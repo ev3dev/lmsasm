@@ -30,7 +30,7 @@ func TestEv3(t *testing.T) {
 	}
 
 	for k, v := range ev3.Ops {
-		// make sure value: is not ommitted
+		// make sure value: is not omitted
 		if v.Value == 0 && k != "ERROR" {
 			t.Errorf("Bad value '%v' for opcode '%v'", v.Value, k)
 		}
@@ -72,7 +72,7 @@ func TestEv3(t *testing.T) {
 								// nested subparam not allowed
 								fallthrough
 							default:
-								t.Errorf("Bad param type '%v' for command '%v' in opcode '%v', param '%v", sp.Type, sk, k, sp.Name)
+								t.Errorf("Bad param type '%v' for command '%v' in opcode '%v', param '%v'", sp.Type, sk, k, sp.Name)
 							}
 							switch sp.Dir {
 							case DirectionIn, DirectionOut, DirectionInOut:
@@ -95,7 +95,7 @@ func TestEv3(t *testing.T) {
 					t.Errorf("Bad element-type '%v' on PARVALUES in opcode %v", p.ElementType, k)
 				}
 			default:
-				t.Errorf("Bad param type '%v' for opcode '%v', param '%v", p.Type, k, p.Name)
+				t.Errorf("Bad param type '%v' for opcode '%v', param '%v'", p.Type, k, p.Name)
 			}
 			switch p.Dir {
 			case DirectionIn, DirectionOut, DirectionInOut:
