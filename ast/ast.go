@@ -209,7 +209,7 @@ func (s *EmptyStmt) End() token.Pos {
 	return s.Semicolon + 1 /* len(";") */
 }
 func (s *LabeledStmt) End() token.Pos { return s.Stmt.End() }
-func (s *CallStmt) End() token.Pos    { return s.Rparen }
+func (s *CallStmt) End() token.Pos    { return s.Rparen + 1 }
 
 // stmtNode() ensures that only statement nodes can be
 // assigned to a Stmt.
@@ -329,7 +329,12 @@ func (d *ObjDecl) Pos() token.Pos { return d.TokPos }
 
 func (d *BadDecl) End() token.Pos { return d.To }
 func (d *GenDecl) End() token.Pos { return d.Spec.End() }
-func (d *ObjDecl) End() token.Pos { return d.Body[len(d.Body)-1].End() }
+func (d *ObjDecl) End() token.Pos {
+	if n := len(d.Body); n > 0 {
+		return d.Body[n-1].End()
+	}
+	return d.Name.End()
+}
 
 // declNode() ensures that only declaration nodes can be
 // assigned to a Decl.

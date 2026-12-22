@@ -220,7 +220,7 @@ func (p *parser) next0() {
 	}
 
 	p.tok = p.scanner.Scan()
-	p.pos = p.file.Pos(p.scanner.Pos().Offset)
+	p.pos = p.file.Pos(p.scanner.Position.Offset)
 	p.lit = p.scanner.TokenText()
 }
 

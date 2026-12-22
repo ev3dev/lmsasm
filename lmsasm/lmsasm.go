@@ -28,7 +28,7 @@ func main() {
 	}
 	filename := flag.Arg(0)
 
-	fs := new(token.FileSet)
+	fs := token.NewFileSet()
 	s, err := bytecodes.Scope("ev3", bytecodes.SupportType(*support))
 	if err != nil {
 		log.Fatal("Error reading bytecodes:", err)
