@@ -23,6 +23,23 @@ There is also a `lmsgen` tool that can be used to generate code based on the
 
 Pre-compiled executables are available on [GitHub](https://github.com/ev3dev/lmsasm/releases).
 
+To build the latest release from source, install [Go](https://go.dev) 1.24 or
+later and run:
+
+    go install github.com/ev3dev/lmsasm/lmsasm@latest
+    go install github.com/ev3dev/lmsasm/lmsgen@latest
+
+
+## Development
+
+Run the tests:
+
+    go test ./...
+
+The files in `assembler/testdata` are LEGO's own programs along with the expected
+output. The bytecode definitions in `bytecodes/data/ev3.yml` are embedded when
+compiling, so there isn't any code that needs to be generated after changing them.
+
 
 ## Disclaimer
 
