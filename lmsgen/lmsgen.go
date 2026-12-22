@@ -6,11 +6,12 @@ package main
 
 import (
 	"flag"
-	"github.com/ev3dev/lmsasm/bytecodes"
-	"io/ioutil"
+	"io"
 	"log"
 	"os"
 	"text/template"
+
+	"github.com/ev3dev/lmsasm/bytecodes"
 )
 
 func opLookup(d bytecodes.Defs, s bytecodes.SupportType) map[uint8]string {
@@ -25,7 +26,7 @@ func enumLookup(e bytecodes.Enum, s bytecodes.SupportType) map[int32]string {
 	return s.EnumLookup(e.Members)
 }
 
-func isString(value interface{}) bool {
+func isString(value any) bool {
 	switch value.(type) {
 	case string:
 		return true
@@ -63,7 +64,7 @@ func main() {
 		defer inFile.Close()
 	}
 
-	text, err := ioutil.ReadAll(inFile)
+	text, err := io.ReadAll(inFile)
 	if err != nil {
 		log.Fatalln("Failed to read input:", err)
 	}

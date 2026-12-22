@@ -98,7 +98,7 @@ type EnumMember struct {
 
 type Define struct {
 	Desc    string `yaml:",omitempty"`
-	Value   interface{}
+	Value   any
 	Support *Support `yaml:",omitempty"`
 	Remarks string   `yaml:",omitempty"`
 }

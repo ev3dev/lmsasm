@@ -6,12 +6,13 @@ package main
 
 import (
 	"flag"
+	"log"
+	"os"
+
 	"github.com/ev3dev/lmsasm/assembler"
 	"github.com/ev3dev/lmsasm/bytecodes"
 	"github.com/ev3dev/lmsasm/parser"
 	"github.com/ev3dev/lmsasm/token"
-	"log"
-	"os"
 )
 
 func main() {

@@ -5,9 +5,10 @@
 package parser
 
 import (
+	"testing"
+
 	"github.com/ev3dev/lmsasm/ast"
 	"github.com/ev3dev/lmsasm/token"
-	"testing"
 )
 
 func parseSnippit(code string) (file *ast.File, err error) {

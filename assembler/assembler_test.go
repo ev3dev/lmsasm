@@ -7,7 +7,7 @@ package assembler
 import (
 	"bytes"
 	"fmt"
-	"io/ioutil"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -189,7 +189,7 @@ func TestOfficial(t *testing.T) {
 			t.Error("Failed to write bytes:", err)
 			continue
 		}
-		b2, err := ioutil.ReadFile(strings.Replace(n, ".lms", ".rbf", 1))
+		b2, err := os.ReadFile(strings.Replace(n, ".lms", ".rbf", 1))
 		if err != nil {
 			t.Error("Failed to read .rbf file:", err)
 			continue

@@ -6,9 +6,10 @@ package scanner
 
 import (
 	"fmt"
-	"github.com/ev3dev/lmsasm/token"
 	"io"
 	"sort"
+
+	"github.com/ev3dev/lmsasm/token"
 )
 
 // In an ErrorList, an error is represented by an *Error.

@@ -7,10 +7,11 @@ package scanner
 import (
 	"bytes"
 	"fmt"
-	"github.com/ev3dev/lmsasm/token"
 	"io"
 	"strings"
 	"testing"
+
+	"github.com/ev3dev/lmsasm/token"
 )
 
 const filename = "george.file"
