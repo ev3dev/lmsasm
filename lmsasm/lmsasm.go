@@ -31,7 +31,7 @@ func main() {
 	fs := token.NewFileSet()
 	s, err := bytecodes.Scope("ev3", bytecodes.SupportType(*support))
 	if err != nil {
-		log.Fatal("Error reading bytecodes:", err)
+		log.Fatalln("Error reading bytecodes:", err)
 	}
 
 	var mode parser.Mode = parser.DeclarationErrors
@@ -41,7 +41,7 @@ func main() {
 
 	f, err := parser.ParseFile(fs, filename, nil, s, mode)
 	if err != nil {
-		log.Fatal("Error parsing file:", err)
+		log.Fatalln("Error parsing file:", err)
 	}
 
 	a := assembler.NewAssembler(fs, f)
@@ -52,17 +52,18 @@ func main() {
 	}
 	p, err := a.Assemble(&options)
 	if err != nil {
-		log.Fatal("Error assembling file:", err)
+		log.Fatalln("Error assembling file:", err)
 	}
 
 	file, err := os.Create(*output)
 	if err != nil {
-		log.Fatal("Error creating file:", err)
+		log.Fatalln("Error creating file:", err)
 	}
-
-	defer file.Close()
-	err = p.Write(file)
-	if err != nil {
-		log.Fatal("Error writing output:", err)
+	if err := p.Write(file); err != nil {
+		log.Fatalln("Error writing output:", err)
+	}
+	// Some write errors are not reported until the file is closed.
+	if err := file.Close(); err != nil {
+		log.Fatalln("Error writing output:", err)
 	}
 }
