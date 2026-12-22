@@ -96,6 +96,32 @@ func TestImplicitReturn(t *testing.T) {
 	}
 }
 
+// These used to crash instead of returning an error.
+func TestInvalidCode(t *testing.T) {
+	tests := []struct {
+		name string
+		code string
+	}{
+		{"argument for opcode without parameters", "vmthread main { NOP(1) }"},
+		{"arguments for opcode without parameters", "vmthread main { NOP(1,2) }"},
+		{"CALL with literal", "vmthread main { CALL(1,2) }"},
+		{"CALL with expression", "vmthread main { CALL((1+2),2) }"},
+		{"divide by zero", "ARRAY8 x (1/0)"},
+		{"define refers to itself", "define x x\nARRAY8 y x"},
+		{"unused define refers to itself", "define x (x + 1)"},
+		{"define refers to itself indirectly", "define x y\ndefine y z\ndefine z x\nvmthread main { UI_WRITE(VALUE8,x) }"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := assembleString(t, tt.code); err == nil {
+				t.Error("expected an error")
+			} else {
+				t.Log(err)
+			}
+		})
+	}
+}
+
 func TestOverflow(t *testing.T) {
 	tests := []struct {
 		name string

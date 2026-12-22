@@ -93,6 +93,10 @@ func resolveConstInt(expr ast.Expr) (value int32, err error) {
 		case token.MUL:
 			value = int32(x * y)
 		case token.QUO:
+			if y == 0 {
+				err = errors.New("Division by zero")
+				return
+			}
 			value = int32(x / y)
 		default:
 			err = errors.New("Unknown binary operator")
@@ -748,7 +752,11 @@ func tokenParamTypeToTokenValueType(paramType token.ParamType) token.ValueType {
 	panic("Bad token.ParamType")
 }
 
-func paramTypes(file *ast.File, arg *ast.Ident) ([]token.ParamType, error) {
+func paramTypes(file *ast.File, expr ast.Expr) ([]token.ParamType, error) {
+	arg, ok := expr.(*ast.Ident)
+	if !ok {
+		return nil, errors.New("First argument must be the name of a subcall")
+	}
 	for _, decl := range file.Decls {
 		if objDecl, ok := decl.(*ast.ObjDecl); ok && objDecl.Name.Name == arg.Name {
 			paramTypes := make([]token.ParamType, 0, objDecl.ParamCount)
@@ -786,6 +794,49 @@ func endsWithCall(body []ast.Stmt, op *ast.Object) bool {
 	return ok && call.Op.Obj == op
 }
 
+// checkDefines reports an error for each define in file that directly or
+// indirectly refers to itself. These can never be resolved to a value.
+func (a *Assembler) checkDefines() {
+	const (
+		visiting = iota + 1
+		done
+	)
+	state := make(map[*ast.DefineSpec]int)
+
+	var visit func(spec *ast.DefineSpec)
+	visit = func(spec *ast.DefineSpec) {
+		state[spec] = visiting
+		ast.Inspect(spec.Value, func(node ast.Node) bool {
+			ident, ok := node.(*ast.Ident)
+			if !ok || ident.Obj == nil {
+				return true
+			}
+			if ref, ok := ident.Obj.Decl.(*ast.DefineSpec); ok {
+				switch state[ref] {
+				case visiting:
+					a.errors.Add(a.fs.Position(ident.Pos()), fmt.Sprintf("Define %s refers to itself", ref.Name.Name))
+				case done:
+					// OK
+				default:
+					visit(ref)
+				}
+			}
+			return true
+		})
+		state[spec] = done
+	}
+
+	// Only defines in the global scope can be used before they are declared, so
+	// there is no need to check defines inside of objects.
+	for _, decl := range a.file.Decls {
+		if d, ok := decl.(*ast.GenDecl); ok {
+			if spec, ok := d.Spec.(*ast.DefineSpec); ok && state[spec] == 0 {
+				visit(spec)
+			}
+		}
+	}
+}
+
 type variableInfo struct {
 	offset    int32
 	valueType token.ValueType
@@ -793,6 +844,11 @@ type variableInfo struct {
 
 // Assemble compiles code into LMS2012 VM bytecodes
 func (a *Assembler) Assemble(options *AssembleOptions) (Program, error) {
+	a.checkDefines()
+	if err := a.errors.Err(); err != nil {
+		return Program{}, err
+	}
+
 	var nextGlobal int32
 	var objects []*Object
 	globals := make(map[string]variableInfo)
@@ -917,6 +973,11 @@ func (a *Assembler) Assemble(options *AssembleOptions) (Program, error) {
 						pc += i.size
 						instructions = append(instructions, i)
 						expectedNumArgs := len(opcode.Params)
+						if expectedNumArgs == 0 && len(s.Args) > 0 {
+							a.errors.Add(a.fs.Position(s.Op.Pos()), fmt.Sprintf("Expecting %v arguments but have %v",
+								expectedNumArgs, len(s.Args)))
+							continue
+						}
 						for n, arg := range s.Args {
 							// These are the "anything goes" settings, so assume that by default
 							// Then try to figure out what the parameter type really is
@@ -932,7 +993,7 @@ func (a *Assembler) Assemble(options *AssembleOptions) (Program, error) {
 									expectedNumArgs = 1
 								} else {
 									// If this is a CALL(), then lookup parameter types from the subcall object
-									paramTypes, err := paramTypes(a.file, (s.Args[0]).(*ast.Ident))
+									paramTypes, err := paramTypes(a.file, s.Args[0])
 									if err == nil {
 										expectedNumArgs = len(paramTypes) + 1
 										// if n is out of range, error will be handled later by expectedNumArgs
