@@ -116,14 +116,16 @@ func getValueSpecSize(spec *ast.ValueSpec) (size int32, err error) {
 		size, err = resolveConstInt(spec.Length)
 	case token.ARRAY16:
 		size, err = resolveConstInt(spec.Length)
-		if err != nil {
-			size *= 2
+		if err == nil && size > math.MaxInt32/2 {
+			err = errors.New("Array is too big")
 		}
+		size *= 2
 	case token.ARRAY32, token.ARRAYF:
 		size, err = resolveConstInt(spec.Length)
-		if err != nil {
-			size *= 4
+		if err == nil && size > math.MaxInt32/4 {
+			err = errors.New("Array is too big")
 		}
+		size *= 4
 	default:
 		err = fmt.Errorf("Unknown value data type '%v'", spec.Type)
 	}
