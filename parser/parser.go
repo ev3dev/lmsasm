@@ -494,7 +494,7 @@ func (p *parser) parseExpr() ast.Expr {
 		lparen := p.pos
 		p.next()
 		p.exprLev++
-		x := p.parseBinaryExpr()
+		x := p.parseBinaryExpr(token.LowestPrec + 1)
 		p.exprLev--
 		rparen := p.expect(token.RPAREN)
 		return &ast.ParenExpr{Lparen: lparen, X: x, Rparen: rparen}
@@ -589,7 +589,9 @@ func (p *parser) tokPrec() (token.Token, int) {
 	return tok, tok.Precedence()
 }
 
-func (p *parser) parseBinaryExpr() ast.Expr {
+// parseBinaryExpr parses an expression where all of the operators outside of
+// parentheses have a precedence of at least prec1.
+func (p *parser) parseBinaryExpr(prec1 int) ast.Expr {
 	if p.trace {
 		defer un(trace(p, "BinaryExpr"))
 	}
@@ -597,11 +599,11 @@ func (p *parser) parseBinaryExpr() ast.Expr {
 	x := p.parseUnaryExpr()
 	for {
 		op, oprec := p.tokPrec()
-		if oprec < token.LowestPrec+1 {
+		if oprec < prec1 {
 			return x
 		}
 		pos := p.expect(op)
-		y := p.parseUnaryExpr()
+		y := p.parseBinaryExpr(oprec + 1)
 		x = &ast.BinaryExpr{X: p.checkExpr(x), OpPos: pos, Op: op, Y: p.checkExpr(y)}
 	}
 }

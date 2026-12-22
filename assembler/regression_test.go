@@ -122,6 +122,32 @@ func TestInvalidCode(t *testing.T) {
 	}
 }
 
+func TestOperatorPrecedence(t *testing.T) {
+	tests := []struct {
+		expr string
+		want int32
+	}{
+		{"(1 + 2 * 3)", 7},
+		{"(2 * 3 + 1)", 7},
+		{"((1 + 2) * 3)", 9},
+		{"(20 - 12 / 4)", 17},
+		{"(10 - 2 - 3)", 5},
+		{"(100 / 10 / 5)", 2},
+		{"(1 + 2 * 3 - 4 / 2)", 5},
+	}
+	for _, tt := range tests {
+		t.Run(tt.expr, func(t *testing.T) {
+			p, err := assembleString(t, "ARRAY8 x "+tt.expr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p.GlobalSize != tt.want {
+				t.Errorf("got %d, want %d", p.GlobalSize, tt.want)
+			}
+		})
+	}
+}
+
 func TestOverflow(t *testing.T) {
 	tests := []struct {
 		name string
