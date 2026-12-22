@@ -35,7 +35,7 @@ func main() {
 		log.Fatalln("Error reading bytecodes:", err)
 	}
 
-	var mode parser.Mode = parser.DeclarationErrors
+	mode := parser.DeclarationErrors
 	if *debug {
 		mode |= parser.Trace
 	}

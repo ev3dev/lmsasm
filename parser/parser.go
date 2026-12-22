@@ -34,17 +34,6 @@ type parser struct {
 	tok token.Token // one token look-ahead
 	lit string      // token literal
 
-	// Error recovery
-	// (used to limit the number of calls to syncXXX functions
-	// w/o making scanning progress - avoids potential endless
-	// loops across multiple parser functions during error recovery)
-	syncPos token.Pos // last synchronization position
-	syncCnt int       // number of calls to syncXXX without progress
-
-	// Non-syntactic parser control
-	exprLev int  // < 0: in control clause, >= 0: in expression
-	inRhs   bool // if set, the parser is parsing a rhs expression
-
 	// Ordinary identifier scopes
 	pkgScope   *ast.Scope   // pkgScope.Outer == nil
 	topScope   *ast.Scope   // top-most scope; may be pkgScope
@@ -201,7 +190,7 @@ func un(p *parser) {
 }
 
 // Advance to the next token.
-func (p *parser) next0() {
+func (p *parser) next() {
 	// Because of one-token look-ahead, print the previous token
 	// when tracing as it provides a more readable output. The
 	// very first token (!p.pos.IsValid()) is not initialized
@@ -221,11 +210,6 @@ func (p *parser) next0() {
 	p.tok = p.scanner.Scan()
 	p.pos = p.file.Pos(p.scanner.Position.Offset)
 	p.lit = p.scanner.TokenText()
-}
-
-// Advance to the next token.
-func (p *parser) next() {
-	p.next0()
 }
 
 // A bailout panic is raised to indicate early termination.
@@ -255,13 +239,9 @@ func (p *parser) errorExpected(pos token.Pos, msg string) {
 	if pos == p.pos {
 		// the error happened at the current position;
 		// make the error message more specific
-		if p.tok == token.SEMICOLON && p.lit == "\n" {
-			msg += ", found newline"
-		} else {
-			msg += ", found '" + p.tok.String() + "'"
-			if p.tok.IsLiteral() {
-				msg += " " + p.lit
-			}
+		msg += ", found '" + p.tok.String() + "'"
+		if p.tok.IsLiteral() {
+			msg += " " + p.lit
 		}
 	}
 	p.error(pos, msg)
@@ -276,131 +256,18 @@ func (p *parser) expect(tok token.Token) token.Pos {
 	return pos
 }
 
-// expectClosing is like expect but provides a better error message
-// for the common case of a missing comma before a newline.
-func (p *parser) expectClosing(tok token.Token, context string) token.Pos {
-	if p.tok != tok && p.tok == token.SEMICOLON && p.lit == "\n" {
-		p.error(p.pos, "missing ',' before newline in "+context)
-		p.next()
-	}
-	return p.expect(tok)
-}
-
-func (p *parser) expectSemi() {
-	// semicolon is optional before a closing ')' or '}'
-	if p.tok != token.RPAREN && p.tok != token.RBRACE {
-		switch p.tok {
-		case token.COMMA:
-			// permit a ',' instead of a ';' but complain
-			p.errorExpected(p.pos, "';'")
-			fallthrough
-		case token.SEMICOLON:
-			p.next()
-		default:
-			p.errorExpected(p.pos, "';'")
-			syncStmt(p)
-		}
-	}
-}
-
-func (p *parser) atComma(context string, follow token.Token) bool {
-	if p.tok == token.COMMA {
-		return true
-	}
-	if p.tok != follow {
-		msg := "missing ','"
-		if p.tok == token.SEMICOLON && p.lit == "\n" {
-			msg += " before newline"
-		}
-		p.error(p.pos, msg+" in "+context)
-		return true // "insert" comma and continue
-	}
-	return false
-}
-
 func assert(cond bool, msg string) {
 	if !cond {
-		panic("go/parser internal error: " + msg)
+		panic("parser internal error: " + msg)
 	}
 }
 
-// syncStmt advances to the next statement.
-// Used for synchronization after an error.
-func syncStmt(p *parser) {
-	for {
-		switch p.tok {
-		// case token.BREAK, token.CONST, token.CONTINUE, token.DEFER,
-		// 	token.FALLTHROUGH, token.FOR, token.GO, token.GOTO,
-		// 	token.IF, token.RETURN, token.SELECT, token.SWITCH,
-		// 	token.TYPE, token.VAR:
-		// 	// Return only if parser made some progress since last
-		// 	// sync or if it has not reached 10 sync calls without
-		// 	// progress. Otherwise consume at least one token to
-		// 	// avoid an endless parser loop (it is possible that
-		// 	// both parseOperand and parseStmt call syncStmt and
-		// 	// correctly do not advance, thus the need for the
-		// 	// invocation limit p.syncCnt).
-		// 	if p.pos == p.syncPos && p.syncCnt < 10 {
-		// 		p.syncCnt++
-		// 		return
-		// 	}
-		// 	if p.pos > p.syncPos {
-		// 		p.syncPos = p.pos
-		// 		p.syncCnt = 0
-		// 		return
-		// 	}
-		// 	// Reaching here indicates a parser bug, likely an
-		// 	// incorrect token list in this function, but it only
-		// 	// leads to skipping of possibly correct code if a
-		// 	// previous error is present, and thus is preferred
-		// 	// over a non-terminating parse.
-		case token.EOF:
-			return
-		}
+// skipToEOF skips the rest of the file. There isn't any token that reliably marks
+// the start of the next statement, so parsing can't continue after an error.
+func (p *parser) skipToEOF() {
+	for p.tok != token.EOF {
 		p.next()
 	}
-}
-
-// syncDecl advances to the next declaration.
-// Used for synchronization after an error.
-func syncDecl(p *parser) {
-	for {
-		switch p.tok {
-		// case token.CONST, token.TYPE, token.VAR:
-		// 	// see comments in syncStmt
-		// 	if p.pos == p.syncPos && p.syncCnt < 10 {
-		// 		p.syncCnt++
-		// 		return
-		// 	}
-		// 	if p.pos > p.syncPos {
-		// 		p.syncPos = p.pos
-		// 		p.syncCnt = 0
-		// 		return
-		// 	}
-		case token.EOF:
-			return
-		}
-		p.next()
-	}
-}
-
-// safePos returns a valid file position for a given position: If pos
-// is valid to begin with, safePos returns pos. If pos is out-of-range,
-// safePos returns the EOF position.
-//
-// This is hack to work around "artificial" end positions in the AST which
-// are computed by adding 1 to (presumably valid) token positions. If the
-// token positions are invalid due to parse errors, the resulting end position
-// may be past the file's EOF position, which would lead to panics if used
-// later on.
-func (p *parser) safePos(pos token.Pos) (res token.Pos) {
-	defer func() {
-		if recover() != nil {
-			res = token.Pos(p.file.Base() + p.file.Size()) // EOF position
-		}
-	}()
-	_ = p.file.Offset(pos) // trigger a panic if position is out-of-range
-	return pos
 }
 
 // ----------------------------------------------------------------------------
@@ -463,7 +330,6 @@ func (p *parser) parseBody() (scope *ast.Scope, paramCount uint8, list []ast.Stm
 // ----------------------------------------------------------------------------
 // Expressions
 
-// parseExpr may return an expression or a raw type.
 func (p *parser) parseExpr() ast.Expr {
 	if p.trace {
 		defer un(trace(p, "Expr"))
@@ -487,9 +353,7 @@ func (p *parser) parseExpr() ast.Expr {
 	case token.LPAREN:
 		lparen := p.pos
 		p.next()
-		p.exprLev++
 		x := p.parseBinaryExpr(token.LowestPrec + 1)
-		p.exprLev--
 		rparen := p.expect(token.RPAREN)
 		return &ast.ParenExpr{Lparen: lparen, X: x, Rparen: rparen}
 	}
@@ -497,59 +361,8 @@ func (p *parser) parseExpr() ast.Expr {
 	// we have an error
 	pos := p.pos
 	p.errorExpected(pos, "operand")
-	syncStmt(p)
+	p.skipToEOF()
 	return &ast.BadExpr{From: pos, To: p.pos}
-}
-
-// checkExpr checks that x is an expression (and not a type).
-func (p *parser) checkExpr(x ast.Expr) ast.Expr {
-	if x == nil {
-		return nil
-	}
-	switch unparen(x).(type) {
-	case *ast.BadExpr:
-	case *ast.Ident:
-	case *ast.BasicLit:
-	case *ast.ParenExpr:
-		panic("unreachable")
-	case *ast.UnaryExpr:
-	case *ast.BinaryExpr:
-	default:
-		// all other nodes are not proper expressions
-		p.errorExpected(x.Pos(), "expression")
-		x = &ast.BadExpr{From: x.Pos(), To: p.safePos(x.End())}
-	}
-	return x
-}
-
-// isTypeName reports whether x is a (qualified) TypeName.
-func isTypeName(x ast.Expr) bool {
-	switch x.(type) {
-	case *ast.BadExpr:
-	case *ast.Ident:
-	default:
-		return false // all other nodes are not type names
-	}
-	return true
-}
-
-// isLiteralType reports whether x is a legal composite literal type.
-func isLiteralType(x ast.Expr) bool {
-	switch x.(type) {
-	case *ast.BadExpr:
-	case *ast.Ident:
-	default:
-		return false // all other nodes are not legal composite literal types
-	}
-	return true
-}
-
-// If x is of the form (T), unparen returns unparen(T), otherwise it returns x.
-func unparen(x ast.Expr) ast.Expr {
-	if p, isParen := x.(*ast.ParenExpr); isParen {
-		x = unparen(p.X)
-	}
-	return x
 }
 
 func (p *parser) parseUnaryExpr() ast.Expr {
@@ -562,17 +375,17 @@ func (p *parser) parseUnaryExpr() ast.Expr {
 		pos, op := p.pos, p.tok
 		p.next()
 		x := p.parseUnaryExpr()
-		return &ast.UnaryExpr{OpPos: pos, Op: op, X: p.checkExpr(x)}
+		return &ast.UnaryExpr{OpPos: pos, Op: op, X: x}
 	case token.AT:
 		pos, op := p.pos, p.tok
 		p.next()
 		x := p.parseIdent()
-		return &ast.UnaryExpr{OpPos: pos, Op: op, X: p.checkExpr(x)}
+		return &ast.UnaryExpr{OpPos: pos, Op: op, X: x}
 	case token.BANG:
 		pos, op := p.pos, p.tok
 		p.next()
 		x := p.parseExpr()
-		return &ast.UnaryExpr{OpPos: pos, Op: op, X: p.checkExpr(x)}
+		return &ast.UnaryExpr{OpPos: pos, Op: op, X: x}
 	}
 
 	return p.parseExpr()
@@ -598,7 +411,7 @@ func (p *parser) parseBinaryExpr(prec1 int) ast.Expr {
 		}
 		pos := p.expect(op)
 		y := p.parseBinaryExpr(oprec + 1)
-		x = &ast.BinaryExpr{X: p.checkExpr(x), OpPos: pos, Op: op, Y: p.checkExpr(y)}
+		x = &ast.BinaryExpr{X: x, OpPos: pos, Op: op, Y: y}
 	}
 }
 
@@ -625,7 +438,7 @@ func (p *parser) parseArgList() (a []ast.Expr) {
 // ----------------------------------------------------------------------------
 // Statements
 
-func (p *parser) parseSimpleStmt() (ast.Stmt, bool) {
+func (p *parser) parseSimpleStmt() ast.Stmt {
 	if p.trace {
 		defer un(trace(p, "SimpleStmt"))
 	}
@@ -639,7 +452,7 @@ func (p *parser) parseSimpleStmt() (ast.Stmt, bool) {
 		p.next()
 		stmt := &ast.LabeledStmt{Label: x, Colon: colon, Stmt: p.parseStmt()}
 		p.declare(stmt, nil, p.labelScope, ast.Lbl, x)
-		return stmt, false
+		return stmt
 
 	case token.LPAREN:
 		// call statement
@@ -648,11 +461,11 @@ func (p *parser) parseSimpleStmt() (ast.Stmt, bool) {
 		p.next()
 		y := p.parseArgList()
 		rparen := p.expect(token.RPAREN)
-		return &ast.CallStmt{Op: x, Lparen: lparen, Args: y, Rparen: rparen}, false
+		return &ast.CallStmt{Op: x, Lparen: lparen, Args: y, Rparen: rparen}
 	}
 
-	// unexpcted
-	return &ast.BadStmt{From: x.Pos(), To: p.pos}, false
+	// unexpected
+	return &ast.BadStmt{From: x.Pos(), To: p.pos}
 }
 
 func (p *parser) parseStmt() (s ast.Stmt) {
@@ -664,10 +477,10 @@ func (p *parser) parseStmt() (s ast.Stmt) {
 	case token.IDENT:
 		switch token.Lookup(p.lit) {
 		case token.DEFINE, token.DATATYPE, token.PARAMTYPE:
-			s = &ast.DeclStmt{Decl: p.parseDecl(syncStmt)}
+			s = &ast.DeclStmt{Decl: p.parseDecl()}
 		default:
 			// label or opcode call
-			s, _ = p.parseSimpleStmt()
+			s = p.parseSimpleStmt()
 		}
 	case token.RBRACE:
 		// a semicolon may be omitted before a closing "}"
@@ -676,7 +489,7 @@ func (p *parser) parseStmt() (s ast.Stmt) {
 		// no statement found
 		pos := p.pos
 		p.errorExpected(pos, "statement")
-		syncStmt(p)
+		p.skipToEOF()
 		s = &ast.BadStmt{From: pos, To: p.pos}
 	}
 
@@ -712,7 +525,7 @@ func (p *parser) parseValueSpec(lit string) ast.Spec {
 
 	typ := token.ValueType(lit)
 	ident := p.parseIdent()
-	var length ast.Expr = nil
+	var length ast.Expr
 	switch typ {
 	case token.DATAS, token.ARRAY8, token.ARRAY16, token.ARRAY32, token.ARRAYF:
 		length = p.parseExpr()
@@ -735,7 +548,7 @@ func (p *parser) parseParamSpec(lit string) ast.Spec {
 
 	typ := token.ParamType(lit)
 	ident := p.parseIdent()
-	var length ast.Expr = nil
+	var length ast.Expr
 	switch typ {
 	case token.IN_S, token.OUT_S, token.IO_S:
 		length = p.parseExpr()
@@ -797,7 +610,7 @@ func (p *parser) parseObjDecl(tok token.Token) ast.Decl {
 	return obj
 }
 
-func (p *parser) parseDecl(sync func(*parser)) ast.Decl {
+func (p *parser) parseDecl() ast.Decl {
 	if p.trace {
 		defer un(trace(p, "Declaration"))
 	}
@@ -820,7 +633,7 @@ func (p *parser) parseDecl(sync func(*parser)) ast.Decl {
 	default:
 		pos := p.pos
 		p.errorExpected(pos, "declaration")
-		sync(p)
+		p.skipToEOF()
 		return &ast.BadDecl{From: pos, To: p.pos}
 	}
 
@@ -847,7 +660,7 @@ func (p *parser) parseFile() *ast.File {
 	var decls []ast.Decl
 
 	for p.tok != token.EOF {
-		decls = append(decls, p.parseDecl(syncDecl))
+		decls = append(decls, p.parseDecl())
 	}
 
 	p.closeScope()

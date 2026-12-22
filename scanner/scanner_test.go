@@ -185,7 +185,7 @@ func TestPosition(t *testing.T) {
 	src := makeSource("\t\t\t\t%s\n")
 	s := new(Scanner).Init(src, filename)
 	s.Scan()
-	pos := token.Position{"", 4, 1, 5}
+	pos := token.Position{Offset: 4, Line: 1, Column: 5}
 	for _, k := range tokenList {
 		if k.tok != token.COMMENT {
 			if s.Position.Offset != pos.Offset {
@@ -203,21 +203,6 @@ func TestPosition(t *testing.T) {
 		pos.Line += countNewlines(k.text) + 1 // each token is on a new line
 	}
 	// make sure there were no token-internal errors reported by scanner
-	if s.ErrorCount != 0 {
-		t.Errorf("%d errors", s.ErrorCount)
-	}
-}
-
-func testScanSelectedMode(t *testing.T, mode uint, class token.Token) {
-	src := makeSource("%s\n")
-	s := new(Scanner).Init(src, filename)
-	tok := s.Scan()
-	for tok != token.EOF {
-		if tok < 0 && tok != class {
-			t.Fatalf("tok = %s, want %s", tok.String(), class.String())
-		}
-		tok = s.Scan()
-	}
 	if s.ErrorCount != 0 {
 		t.Errorf("%d errors", s.ErrorCount)
 	}

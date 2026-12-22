@@ -45,12 +45,12 @@ func readSource(filename string, src any) ([]byte, error) {
 type Mode uint
 
 const (
-	Trace             = 1 << iota // print a trace of parsed productions
-	DeclarationErrors             // report declaration errors
-	AllErrors                     // report all errors (not just the first 10 on different lines)
+	Trace             Mode = 1 << iota // print a trace of parsed productions
+	DeclarationErrors                  // report declaration errors
+	AllErrors                          // report all errors (not just the first 10 on different lines)
 )
 
-// ParseFile parses the source code of a single Go source file and returns
+// ParseFile parses the source code of a single lms source file and returns
 // the corresponding ast.File node. The source code may be provided via
 // the filename of the source file, or via the src parameter.
 //
@@ -90,7 +90,7 @@ func ParseFile(fset *token.FileSet, filename string, src any, scope *ast.Scope, 
 
 		// set result values
 		if f == nil {
-			// source is not a valid Go source file - satisfy
+			// source is not a valid lms source file - satisfy
 			// ParseFile API and return a valid (but) empty
 			// *ast.File
 			f = &ast.File{
@@ -112,7 +112,7 @@ func ParseFile(fset *token.FileSet, filename string, src any, scope *ast.Scope, 
 
 // ParseExprFrom is a convenience function for parsing an expression.
 // The arguments have the same meaning as for Parse, but the source must
-// be a valid Go (type or value) expression. Specifically, fset must not
+// be a valid lms expression. Specifically, fset must not
 // be nil.
 func ParseExprFrom(fset *token.FileSet, filename string, src any, mode Mode) (expr ast.Expr, err error) {
 	if fset == nil {
@@ -134,7 +134,9 @@ func ParseExprFrom(fset *token.FileSet, filename string, src any, mode Mode) (ex
 			}
 		}
 		p.errors.Sort()
-		err = p.errors.Err()
+		if err = p.errors.Err(); err != nil {
+			expr = nil
+		}
 	}()
 
 	// parse expr
@@ -145,23 +147,14 @@ func ParseExprFrom(fset *token.FileSet, filename string, src any, mode Mode) (ex
 	// in case of an erroneous x.
 	p.openScope()
 	p.pkgScope = p.topScope
-	e := p.parseExpr()
+	expr = p.parseExpr()
 	p.closeScope()
 	assert(p.topScope == nil, "unbalanced scopes")
 
-	// If a semicolon was inserted, consume it;
-	// report an error if there's more tokens.
-	if p.tok == token.SEMICOLON && p.lit == "\n" {
-		p.next()
-	}
+	// report an error if there's more tokens
 	p.expect(token.EOF)
 
-	if p.errors.Len() > 0 {
-		p.errors.Sort()
-		return nil, p.errors.Err()
-	}
-
-	return e, nil
+	return
 }
 
 // ParseExpr is a convenience function for obtaining the AST of an expression x.

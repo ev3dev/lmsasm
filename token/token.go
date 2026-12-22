@@ -3,7 +3,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package token defines constants representing the lexical tokens of the Go
+// Package token defines constants representing the lexical tokens of the lms
 // programming language and basic operations on tokens (printing, predicates).
 package token
 
@@ -99,7 +99,10 @@ var tokens = [...]string{
 	PARAMTYPE: "PARAMTYPE",
 }
 
+// ValueType is the type of a variable.
 type ValueType string
+
+// ParamType is the type of a subcall parameter.
 type ParamType string
 
 const (

@@ -16,12 +16,6 @@ type Visitor interface {
 
 // Helper functions for common node lists. They may be empty.
 
-func walkIdentList(v Visitor, list []*Ident) {
-	for _, x := range list {
-		Walk(v, x)
-	}
-}
-
 func walkExprList(v Visitor, list []Expr) {
 	for _, x := range list {
 		Walk(v, x)

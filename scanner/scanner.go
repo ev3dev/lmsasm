@@ -336,32 +336,12 @@ func (s *Scanner) scanNumber(ch rune) (token.Token, rune) {
 	return token.INT, ch
 }
 
-func (s *Scanner) scanDigits(ch rune, base, n int) rune {
-	for n > 0 && digitVal(ch) < base {
-		ch = s.next()
-		n--
-	}
-	if n > 0 {
-		s.error("illegal char escape")
-	}
-	return ch
-}
-
-func (s *Scanner) scanEscape(quote rune) rune {
-	ch := s.next() // read character after '/'
+func (s *Scanner) scanEscape() rune {
+	ch := s.next() // read character after '\\'
 	switch ch {
-	// case 'a', 'b', 'f', 'n', 'r', 't', 'v', '\\', quote:
 	case 'n', 'r', 't', 'q', '\\':
 		// nothing to do
 		ch = s.next()
-	// case '0', '1', '2', '3', '4', '5', '6', '7':
-	// 	ch = s.scanDigits(ch, 8, 3)
-	// case 'x':
-	// 	ch = s.scanDigits(s.next(), 16, 2)
-	// case 'u':
-	// 	ch = s.scanDigits(s.next(), 16, 4)
-	// case 'U':
-	// 	ch = s.scanDigits(s.next(), 16, 8)
 	default:
 		s.error("illegal char escape")
 	}
@@ -376,12 +356,11 @@ func (s *Scanner) scanString(quote rune) {
 			return
 		}
 		if ch == '\\' {
-			ch = s.scanEscape(quote)
+			ch = s.scanEscape()
 		} else {
 			ch = s.next()
 		}
 	}
-	return
 }
 
 func (s *Scanner) scanComment(ch rune) rune {
