@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -408,141 +409,134 @@ func emitObjCall(obj *ast.ObjDecl) *Instruction {
 	return newInstruction(b, "object call")
 }
 
-func emitExpr(expr ast.Expr, paramType bytecodes.ParamType, direction bytecodes.Direction,
-	globals, locals map[string]variableInfo, quirks QuirkFlags) (inst *Instruction, err error) {
+// expr encodes an expression that is used as an argument for a parameter with
+// the given type and direction.
+func (o *objectAssembler) expr(expr ast.Expr, paramType bytecodes.ParamType, direction bytecodes.Direction) (*Instruction, error) {
 	switch e := expr.(type) {
 	case *ast.BadExpr:
-		err = errors.New("bad expression")
-		return
+		return nil, errors.New("bad expression")
 	case *ast.Ident:
-		if e.Obj == nil {
-			err = errors.New("unknown identifier in expression")
-			return
-		}
-		switch e.Obj.Kind {
-		case ast.Bad:
-			err = errors.New("bad identifier")
-		case ast.Con:
-			if direction != bytecodes.DirectionIn {
-				err = errors.New("cannot use constant as argument to out parameter")
-				return
-			}
-			switch c := e.Obj.Data.(type) {
-			case bytecodes.Define:
-				switch v := c.Value.(type) {
-				case int:
-					inst, err = emitIntConst(strconv.Itoa(v), "define", paramType)
-				case float64:
-					inst, err = emitFloatConst(strconv.FormatFloat(v, 'f', -1, 32), "define", paramType, quirks)
-				case string:
-					inst, err = emitStringConst(v, "define", paramType)
-				default:
-					err = errors.New("unknown type in bytecode defines")
-				}
-			case bytecodes.EnumMember:
-				inst, err = emitEnum(c.Value, paramType)
-			case nil:
-				d := e.Obj.Decl.(*ast.DefineSpec)
-				inst, err = emitExpr(d.Value, paramType, direction, globals, locals, quirks)
-			default:
-				err = errors.New("unknown constant")
-			}
-		case ast.Obj:
-			o := e.Obj.Decl.(*ast.ObjDecl)
-			inst = emitObjCall(o)
-		case ast.Var:
-			info, ok := locals[e.Name]
-			global := false
-			if !ok {
-				info, ok = globals[e.Name]
-				global = true
-			}
-			if ok {
-				inst, err = emitVar(info, global, paramType)
-			} else {
-				err = errors.New("unknown variable")
-			}
-		case ast.Par:
-			if info, ok := locals[e.Name]; ok {
-				inst, err = emitVar(info, false, paramType)
-			} else {
-				err = errors.New("unknown parameter")
-			}
-		case ast.Op:
-			err = errors.New("opcode not allowed as argument")
-		case ast.Cmd:
-			cmd := e.Obj.Data.(bytecodes.Command)
-			inst, err = emitIntConst(strconv.Itoa(int(cmd.Value)), "subcommand", bytecodes.ParamTypeInt8)
-		case ast.Lbl:
-			// label bytes will be filled in later
-			inst = &Instruction{size: 3, Desc: "label", label: e}
-		}
+		return o.identExpr(e, paramType, direction)
 	case *ast.BasicLit:
 		if direction != bytecodes.DirectionIn {
-			err = errors.New("using literal on out parameter")
-			return
+			return nil, errors.New("using literal on out parameter")
 		}
 		switch e.Kind {
 		case token.INT:
-			inst, err = emitIntConst(e.Value, "literal", paramType)
+			return emitIntConst(e.Value, "literal", paramType)
 		case token.FLOAT:
-			inst, err = emitFloatConst(e.Value, "literal", paramType, quirks)
+			return emitFloatConst(e.Value, "literal", paramType, o.quirks)
 		case token.STRING:
 			// e.Value is quoted, so slice to trim the quotes
-			inst, err = emitStringConst(e.Value[1:len(e.Value)-1], "literal", paramType)
+			return emitStringConst(e.Value[1:len(e.Value)-1], "literal", paramType)
 		default:
-			err = errors.New("bad literal")
+			return nil, errors.New("bad literal")
 		}
 	case *ast.ParenExpr:
-		inst, err = emitExpr(e.X, paramType, direction, globals, locals, quirks)
+		return o.expr(e.X, paramType, direction)
 	case *ast.UnaryExpr:
-		switch e.Op {
-		case token.AT:
-			if ident, ok := e.X.(*ast.Ident); ok {
-				info, ok := locals[ident.Name]
-				global := false
-				if !ok {
-					info, ok = globals[ident.Name]
-					global = true
-				}
-				if ok {
-					inst, err = emitHandle(info, global, paramType)
-				} else {
-					err = errors.New("unknown handle")
-				}
-			} else {
-				err = errors.New("expecting identifier")
-			}
-		case token.BANG:
-			// bang operator lets us pass anything as a parameter - unsafe!
-			inst, err = emitExpr(e.X, bytecodes.ParamTypeVariable, bytecodes.DirectionIn, globals, locals, quirks)
-		case token.ADD:
-			inst, err = emitExpr(e.X, paramType, direction, globals, locals, quirks)
-		case token.SUB:
-			if lit, ok := e.X.(*ast.BasicLit); ok {
-				switch lit.Kind {
-				case token.INT:
-					inst, err = emitIntConst("-"+lit.Value, "literal", paramType)
-				case token.FLOAT:
-					inst, err = emitFloatConst("-"+lit.Value, "literal", paramType, quirks)
-				case token.STRING:
-					err = errors.New("expecting numeric literal")
-				}
-			} else {
-				err = errors.New("expecting literal")
-			}
-		default:
-			err = errors.New("unknown unary operator")
-		}
+		return o.unaryExpr(e, paramType, direction)
 	case *ast.BinaryExpr:
 		// TODO: should handle types other than int
-		var i int32
-		if i, err = resolveConstInt(e); err == nil {
-			inst, err = emitIntConst(strconv.Itoa(int(i)), "sum", paramType)
+		i, err := resolveConstInt(e)
+		if err != nil {
+			return nil, err
 		}
+		return emitIntConst(strconv.Itoa(int(i)), "sum", paramType)
+	default:
+		return nil, fmt.Errorf("unexpected expression type %T", expr)
 	}
+}
 
-	return
+func (o *objectAssembler) identExpr(ident *ast.Ident, paramType bytecodes.ParamType, direction bytecodes.Direction) (*Instruction, error) {
+	if ident.Obj == nil {
+		return nil, errors.New("unknown identifier in expression")
+	}
+	switch ident.Obj.Kind {
+	case ast.Con:
+		if direction != bytecodes.DirectionIn {
+			return nil, errors.New("cannot use constant as argument to out parameter")
+		}
+		switch c := ident.Obj.Data.(type) {
+		case bytecodes.Define:
+			switch v := c.Value.(type) {
+			case int:
+				return emitIntConst(strconv.Itoa(v), "define", paramType)
+			case float64:
+				return emitFloatConst(strconv.FormatFloat(v, 'f', -1, 32), "define", paramType, o.quirks)
+			case string:
+				return emitStringConst(v, "define", paramType)
+			default:
+				return nil, errors.New("unknown type in bytecode defines")
+			}
+		case bytecodes.EnumMember:
+			return emitEnum(c.Value, paramType)
+		case nil:
+			d := ident.Obj.Decl.(*ast.DefineSpec)
+			return o.expr(d.Value, paramType, direction)
+		default:
+			return nil, errors.New("unknown constant")
+		}
+	case ast.Obj:
+		return emitObjCall(ident.Obj.Decl.(*ast.ObjDecl)), nil
+	case ast.Var:
+		info, global, ok := o.lookup(ident.Name)
+		if !ok {
+			return nil, errors.New("unknown variable")
+		}
+		return emitVar(info, global, paramType)
+	case ast.Par:
+		info, ok := o.locals.vars[ident.Name]
+		if !ok {
+			return nil, errors.New("unknown parameter")
+		}
+		return emitVar(info, false, paramType)
+	case ast.Op:
+		return nil, errors.New("opcode not allowed as argument")
+	case ast.Cmd:
+		cmd := ident.Obj.Data.(bytecodes.Command)
+		return emitIntConst(strconv.Itoa(int(cmd.Value)), "subcommand", bytecodes.ParamTypeInt8)
+	case ast.Lbl:
+		// label bytes will be filled in later
+		return &Instruction{size: labelSize, Desc: "label", label: ident}, nil
+	default:
+		return nil, errors.New("bad identifier")
+	}
+}
+
+func (o *objectAssembler) unaryExpr(e *ast.UnaryExpr, paramType bytecodes.ParamType, direction bytecodes.Direction) (*Instruction, error) {
+	switch e.Op {
+	case token.AT:
+		ident, ok := e.X.(*ast.Ident)
+		if !ok {
+			return nil, errors.New("expecting identifier")
+		}
+		info, global, ok := o.lookup(ident.Name)
+		if !ok {
+			return nil, errors.New("unknown handle")
+		}
+		return emitHandle(info, global, paramType)
+	case token.BANG:
+		// bang operator lets us pass anything as a parameter - unsafe!
+		return o.expr(e.X, bytecodes.ParamTypeVariable, bytecodes.DirectionIn)
+	case token.ADD:
+		return o.expr(e.X, paramType, direction)
+	case token.SUB:
+		lit, ok := e.X.(*ast.BasicLit)
+		if !ok {
+			return nil, errors.New("expecting literal")
+		}
+		switch lit.Kind {
+		case token.INT:
+			return emitIntConst("-"+lit.Value, "literal", paramType)
+		case token.FLOAT:
+			return emitFloatConst("-"+lit.Value, "literal", paramType, o.quirks)
+		default:
+			return nil, errors.New("expecting numeric literal")
+		}
+	default:
+		return nil, errors.New("unknown unary operator")
+	}
 }
 
 type Program struct {
@@ -714,7 +708,7 @@ func paramTypes(file *ast.File, expr ast.Expr) ([]token.ParamType, error) {
 			return paramTypes, nil
 		}
 	}
-	return nil, errors.New("missing parameters")
+	return nil, fmt.Errorf("unknown subcall %s", arg.Name)
 }
 
 // endsWithCall tests if the last statement in body is a call to op. A label after
@@ -755,7 +749,7 @@ func (a *Assembler) checkDefines() {
 			if ref, ok := ident.Obj.Decl.(*ast.DefineSpec); ok {
 				switch state[ref] {
 				case visiting:
-					a.errors.Add(a.fs.Position(ident.Pos()), fmt.Sprintf("define %s refers to itself", ref.Name.Name))
+					a.errorf(ident.Pos(), "define %s refers to itself", ref.Name.Name)
 				case done:
 					// OK
 				default:
@@ -778,388 +772,396 @@ func (a *Assembler) checkDefines() {
 	}
 }
 
+// size of labels in bytes, unless using the OptimizeLabels quirk
+const labelSize = 3
+
 type variableInfo struct {
 	offset    int32
 	valueType token.ValueType
 }
 
+// dataArea is the memory layout of global or local variables.
+type dataArea struct {
+	vars map[string]variableInfo
+	size int32
+}
+
+func newDataArea() *dataArea {
+	return &dataArea{vars: make(map[string]variableInfo)}
+}
+
+// add allocates space for a new variable.
+func (d *dataArea) add(name string, valueType token.ValueType, size int32) {
+	// The official assembler only considers the total size, even for arrays
+	if size == 2 || size == 4 {
+		d.size = align(d.size, size)
+	}
+	d.vars[name] = variableInfo{d.size, valueType}
+	d.size += size
+}
+
+func (a *Assembler) errorf(pos token.Pos, format string, args ...any) {
+	a.errors.Add(a.fs.Position(pos), fmt.Sprintf(format, args...))
+}
+
 // Assemble compiles code into LMS2012 VM bytecodes
 func (a *Assembler) Assemble(options *AssembleOptions) (Program, error) {
+	a.errors = nil
+
 	a.checkDefines()
 	if err := a.errors.Err(); err != nil {
 		return Program{}, err
 	}
 
-	var nextGlobal int32
-	var objects []*Object
-	globals := make(map[string]variableInfo)
-
-	var headerSize int32 = 16 // size of program header
+	// program counter starts after headers
+	pc := int32(programHeaderSize)
 	for _, decl := range a.file.Decls {
 		if _, ok := decl.(*ast.ObjDecl); ok {
-			headerSize += 12 // size of object header
+			pc += objectHeaderSize
 		}
 	}
-	// program counter starts after headers
-	pc := headerSize
+
+	globals := newDataArea()
+	var objects []*Object
 
 	for _, decl := range a.file.Decls {
 		switch d := decl.(type) {
 		case *ast.BadDecl:
-			a.errors.Add(a.fs.Position(d.Pos()), "bad declaration")
+			a.errorf(d.Pos(), "bad declaration")
 		case *ast.GenDecl:
 			switch s := d.Spec.(type) {
 			case *ast.ValueSpec:
 				size, err := valueSpecSize(s)
 				if err != nil {
-					a.errors.Add(a.fs.Position(s.Length.Pos()), err.Error())
+					a.errorf(s.Length.Pos(), "%v", err)
 					continue
 				}
-				if size == 2 || size == 4 {
-					nextGlobal = align(nextGlobal, size)
-				}
-				globals[s.Name.Name] = variableInfo{nextGlobal, s.Type}
-				nextGlobal += int32(size)
+				globals.add(s.Name.Name, s.Type, size)
 			case *ast.ParamSpec:
-				a.errors.Add(a.fs.Position(d.Pos()), "parameter declaration in global scope")
+				a.errorf(d.Pos(), "parameter declaration in global scope")
 			}
 		case *ast.ObjDecl:
-			offset := pc
-			var owner uint16
-			var trigger int16
-			var nextLocal int32
-			var instructions []*Instruction
-			locals := make(map[string]variableInfo)
-			labels := make(map[string]int32)
-
-			if d.Tok == token.BLOCK {
-				trigger = 1
-				owner = 1
+			o := &objectAssembler{
+				Assembler: a,
+				quirks:    options.Quirks,
+				globals:   globals,
+				locals:    newDataArea(),
+				labels:    make(map[string]int32),
+				offset:    pc,
+				pc:        pc,
 			}
-
-			if d.Tok == token.SUBCALL {
-				trigger = 1
-				i := emitUint8(d.ParamCount, "param count")
-				pc += i.size
-				instructions = append(instructions, i)
-			}
-
-			for _, stmt := range d.Body {
-			start:
-				switch s := stmt.(type) {
-				case *ast.BadStmt:
-					a.errors.Add(a.fs.Position(s.Pos()), "bad statement")
-				case *ast.DeclStmt:
-					switch d2 := s.Decl.(type) {
-					case *ast.BadDecl:
-						a.errors.Add(a.fs.Position(d2.Pos()), "bad declaration")
-					case *ast.GenDecl:
-						switch s := d2.Spec.(type) {
-						case *ast.ValueSpec:
-							size, err := valueSpecSize(s)
-							if err != nil {
-								a.errors.Add(a.fs.Position(s.Pos()), err.Error())
-								continue
-							}
-							if size == 2 || size == 4 {
-								nextLocal = align(nextLocal, size)
-							}
-							locals[s.Name.Name] = variableInfo{nextLocal, s.Type}
-							nextLocal += int32(size)
-						case *ast.ParamSpec:
-							// TODO: should check that parameters are not declared
-							// after the first ObjDecl (and probably before the
-							// first ValueSpce too)
-							size, err := paramSpecSize(s)
-							if err != nil {
-								a.errors.Add(a.fs.Position(s.Pos()), err.Error())
-								continue
-							}
-							if size == 2 || size == 4 {
-								nextLocal = align(nextLocal, size)
-							}
-							locals[s.Name.Name] = variableInfo{nextLocal, tokenParamTypeToTokenValueType(s.Type)}
-							nextLocal += int32(size)
-							i := emitParamType(s.Type)
-							pc += i.size
-							instructions = append(instructions, i)
-							switch s.Type {
-							case token.IN_S, token.OUT_S, token.IO_S:
-								if size, err := resolveConstInt(s.Length); err == nil {
-									// TODO: should probably check size here to make sure
-									// we are not overflowing uint8
-									i := emitUint8(uint8(size), "param size")
-									pc += i.size
-									instructions = append(instructions, i)
-								} else {
-									a.errors.Add(a.fs.Position(s.Length.Pos()), err.Error())
-								}
-							}
-						}
-					case *ast.ObjDecl:
-						a.errors.Add(a.fs.Position(d2.Pos()), "nested object declaration not allowed")
-					}
-				case *ast.LabeledStmt:
-					labels[s.Label.Name] = pc
-					stmt = s.Stmt
-					// continue for-loop, but use nested stmt instead of next range d.Body
-					goto start
-				case *ast.CallStmt:
-					x := s.Op.Obj
-					if x == nil {
-						a.errors.Add(a.fs.Position(s.Op.Pos()), "unknown opcode")
-					} else if x.Kind == ast.Op {
-						opcode := x.Data.(bytecodes.Opcode)
-						i := emitUint8(opcode.Value, "opcode")
-						pc += i.size
-						instructions = append(instructions, i)
-						expectedNumArgs := len(opcode.Params)
-						if expectedNumArgs == 0 && len(s.Args) > 0 {
-							a.errors.Add(a.fs.Position(s.Op.Pos()), fmt.Sprintf("expecting %v arguments but have %v",
-								expectedNumArgs, len(s.Args)))
-							continue
-						}
-						for n, arg := range s.Args {
-							// These are the "anything goes" settings, so assume that by default
-							// Then try to figure out what the parameter type really is
-							var paramType bytecodes.ParamType = bytecodes.ParamTypeVariable
-							var direction = bytecodes.DirectionIn
-
-							// FIXME: look up CALL opcode instead of using 0x09
-							if opcode.Value == 0x09 {
-								if n == 0 {
-									// TODO: could do further verification that this is a handle to a valid subcall
-									paramType = opcode.Params[n].Type
-									direction = opcode.Params[n].Dir
-									expectedNumArgs = 1
-									if types, err := paramTypes(a.file, arg); err == nil {
-										expectedNumArgs = len(types) + 1
-									}
-								} else {
-									// If this is a CALL(), then lookup parameter types from the subcall object
-									paramTypes, err := paramTypes(a.file, s.Args[0])
-									if err == nil {
-										expectedNumArgs = len(paramTypes) + 1
-										// if n is out of range, error will be handled later by expectedNumArgs
-										if n <= len(paramTypes) {
-											paramType, direction = tokenParamTypeToBytecodeParamType(paramTypes[n-1])
-										}
-									} else {
-										a.errors.Add(a.fs.Position(arg.Pos()), err.Error())
-									}
-								}
-							} else if n > 0 && opcode.Params[0].Type == bytecodes.ParamTypeSubparam {
-								// If this is an opcode with a subcommand, then lookup the parameter
-								// types in the subcommand
-								if ident, ok := s.Args[0].(*ast.Ident); ok {
-									for subp, cmd := range opcode.Params[0].Commands {
-										if subp == ident.Name {
-											if n <= len(cmd.Params) {
-												paramType = cmd.Params[n-1].Type
-												direction = cmd.Params[n-1].Dir
-											}
-											break
-										}
-									}
-								}
-								// No match case is handled below and will result in compiler error
-								// so it is safe to ignore it here.
-							} else if n < len(opcode.Params) {
-								paramType = opcode.Params[n].Type
-								direction = opcode.Params[n].Dir
-
-								// if the parameter is a subcommand, validate it
-								if paramType == bytecodes.ParamTypeSubparam {
-									match := false
-									if ident, ok := arg.(*ast.Ident); ok {
-										for subp, subcmd := range opcode.Params[n].Commands {
-											if subp == ident.Name {
-												expectedNumArgs = len(subcmd.Params) + 1
-												match = true
-												break
-											}
-										}
-									}
-									if !match {
-										a.errors.Add(a.fs.Position(arg.Pos()), fmt.Sprintf("bad subparameter for opcode %s", x.Name))
-									}
-								}
-							}
-
-							// check the last parameter to see if it is PARVALUES
-							lastParamIndex := len(opcode.Params) - 1
-							lastParam := opcode.Params[lastParamIndex]
-							if opcode.Params[0].Type == bytecodes.ParamTypeSubparam {
-								// If this is an opcode with a subcommand, then lookup the parameter
-								// types in the subcommand
-								if ident, ok := s.Args[0].(*ast.Ident); ok {
-									for subp, cmd := range opcode.Params[0].Commands {
-										if subp == ident.Name && len(cmd.Params) > 0 {
-											lastParamIndex = len(cmd.Params)
-											lastParam = cmd.Params[lastParamIndex-1]
-											break
-										}
-									}
-								}
-							}
-							if paramType == bytecodes.ParamTypeValues || (n > lastParamIndex && lastParam.Type == bytecodes.ParamTypeValues) {
-								paramType = lastParam.ElementType
-								direction = lastParam.Dir
-							}
-
-							// making the assumption that PARVALUES is always preceded by a length argument
-							if n == lastParamIndex-1 && lastParam.Type == bytecodes.ParamTypeValues {
-								if value, err := resolveConstInt(arg); err == nil {
-									expectedNumArgs += int(value) - 1
-								} else {
-									a.errors.Add(a.fs.Position(arg.Pos()), err.Error())
-								}
-							}
-
-							if paramType == bytecodes.ParamTypeNumberParams {
-								if value, err := resolveConstInt(arg); err == nil {
-									expectedNumArgs += int(value)
-								} else {
-									a.errors.Add(a.fs.Position(arg.Pos()), err.Error())
-								}
-							}
-
-							i, err := emitExpr(arg, paramType, direction, globals, locals, options.Quirks)
-							if err == nil {
-								pc += i.size
-								instructions = append(instructions, i)
-							} else {
-								a.errors.Add(a.fs.Position(arg.Pos()), err.Error())
-							}
-						}
-						if expectedNumArgs != len(s.Args) {
-							a.errors.Add(a.fs.Position(s.Op.Pos()), fmt.Sprintf("expecting %v arguments but have %v",
-								expectedNumArgs, len(s.Args)))
-						}
-					} else {
-						a.errors.Add(a.fs.Position(s.Op.Pos()), "expecting opcode")
-					}
-				}
-			}
-
-			// subcalls have an implicit RETURN() op at the end
-
-			if d.Tok == token.SUBCALL {
-				if x, ok := a.file.Scope.Outer.Objects["RETURN"]; ok {
-					// skip implicit return if last statement is RETURN
-					if !endsWithCall(d.Body, x) {
-						i := emitUint8(x.Data.(bytecodes.Opcode).Value, "return")
-						pc += i.size
-						instructions = append(instructions, i)
-					}
-				} else {
-					// TODO: would be better to add RBrace token to ast.ObjDecl
-					// and use it's pos here.
-					a.errors.Add(a.fs.Position(d.Pos()), "missing 'RETURN' in bytecodes")
-				}
-			}
-
-			// each object has an implicit OBJECT_END() op at the end
-
-			if x, ok := a.file.Scope.Outer.Objects["OBJECT_END"]; ok {
-				i := emitUint8(x.Data.(bytecodes.Opcode).Value, "object end")
-				pc += i.size
-				instructions = append(instructions, i)
-			} else {
-				// TODO: would be better to add RBrace token to ast.ObjDecl
-				// and use it's pos here.
-				a.errors.Add(a.fs.Position(d.Pos()), "missing 'OBJECT_END' in bytecodes")
-			}
-
-			// resolve the labels
-
-			// The EV3-G desktop software optimizes the size of labels
-			if options.Quirks&OptimizeLabels != 0 {
-				for {
-					diff := optimizeLabels(instructions, labels, offset)
-					if diff == 0 {
-						break
-					}
-					pc -= diff
-				}
-			}
-
-			ipc := offset
-			for _, i := range instructions {
-				if i.label != nil {
-					if offset, ok := labels[i.label.Name]; ok {
-						if options.Quirks&OptimizeLabels != 0 {
-							i.Bytes = lcBytes(primparConst, int32(offset-ipc-i.size))
-						} else {
-							// all labels need to be 3 bytes in size
-							buf := new(bytes.Buffer)
-							buf.WriteByte(primparLong | primpar2Bytes)
-							binary.Write(buf, binary.LittleEndian, int16(offset-ipc-3))
-							i.Bytes = buf.Bytes()
-						}
-					} else {
-						a.errors.Add(a.fs.Position(i.label.Pos()), "could not find matching label")
-					}
-					i.label = nil
-				}
-				ipc += i.size
-			}
-
-			o := &Object{
-				Offset:       offset,
-				Owner:        owner,
-				Trigger:      trigger,
-				LocalSize:    nextLocal,
-				Instructions: instructions,
-			}
+			obj := o.assemble(d)
 
 			if options.Quirks&OptimizeDuplicateObjects != 0 {
-				for _, o2 := range objects {
-					if o.Owner != o2.Owner {
-						continue
-					}
-					if o.Trigger != o2.Trigger {
-						continue
-					}
-					if o.LocalSize != o2.LocalSize {
-						continue
-					}
-					instEqual := func() bool {
-						if len(o.Instructions) != len(o2.Instructions) {
-							return false
-						}
-						for i := range o.Instructions {
-							if !bytes.Equal(o.Instructions[i].Bytes, o2.Instructions[i].Bytes) {
-								return false
-							}
-						}
-						return true
-					}
-					if !instEqual() {
-						continue
-					}
-					// objects are equal, so make new object point to offset of
-					// old object
-					o.Offset = o2.Offset
-					o.Instructions = nil
-					pc = offset
-					break
+				if i := slices.IndexFunc(objects, obj.equal); i >= 0 {
+					// make new object point to offset of old object
+					obj.Offset = objects[i].Offset
+					obj.Instructions = nil
+					objects = append(objects, obj)
+					continue
 				}
 			}
 
-			objects = append(objects, o)
+			objects = append(objects, obj)
+			pc = o.pc
 		}
 	}
+
 	p := Program{
 		Magic:      [4]byte{'L', 'E', 'G', 'O'},
 		Size:       pc,
 		Version:    options.Version,
-		GlobalSize: nextGlobal,
+		GlobalSize: globals.size,
 		Objects:    objects,
 	}
 
 	return p, a.errors.Err()
 }
+
+// equal tests if two objects are interchangeable.
+func (o *Object) equal(other *Object) bool {
+	return o.Owner == other.Owner &&
+		o.Trigger == other.Trigger &&
+		o.LocalSize == other.LocalSize &&
+		slices.EqualFunc(o.Instructions, other.Instructions, func(a, b *Instruction) bool {
+			return bytes.Equal(a.Bytes, b.Bytes)
+		})
+}
+
+// objectAssembler holds the state needed to assemble a single object.
+type objectAssembler struct {
+	*Assembler
+	quirks QuirkFlags
+
+	globals *dataArea
+	locals  *dataArea
+	labels  map[string]int32 // offset in program
+
+	offset       int32 // start of the object in the program
+	pc           int32 // program counter
+	instructions []*Instruction
+}
+
+// emit appends an instruction to the object.
+func (o *objectAssembler) emit(i *Instruction) {
+	o.pc += i.size
+	o.instructions = append(o.instructions, i)
+}
+
+// lookup finds a variable by name. Local variables hide global variables.
+func (o *objectAssembler) lookup(name string) (info variableInfo, global, ok bool) {
+	if info, ok = o.locals.vars[name]; ok {
+		return info, false, true
+	}
+	info, ok = o.globals.vars[name]
+	return info, true, ok
+}
+
+func (o *objectAssembler) assemble(d *ast.ObjDecl) *Object {
+	obj := &Object{Offset: o.offset}
+
+	switch d.Tok {
+	case token.BLOCK:
+		obj.Owner = 1
+		obj.Trigger = 1
+	case token.SUBCALL:
+		obj.Trigger = 1
+		o.emit(emitUint8(d.ParamCount, "param count"))
+	}
+
+	for _, stmt := range d.Body {
+		o.stmt(stmt)
+	}
+
+	// subcalls have an implicit RETURN() op at the end
+	if d.Tok == token.SUBCALL {
+		o.implicitOp(d, "RETURN", "return")
+	}
+	// each object has an implicit OBJECT_END() op at the end
+	o.implicitOp(d, "OBJECT_END", "object end")
+
+	o.resolveLabels()
+
+	obj.LocalSize = o.locals.size
+	obj.Instructions = o.instructions
+	return obj
+}
+
+// implicitOp emits the opcode with the given name unless the last statement of
+// the object is already an explicit call to it.
+func (o *objectAssembler) implicitOp(d *ast.ObjDecl, name, desc string) {
+	op := o.file.Scope.Outer.Lookup(name)
+	if op == nil {
+		// TODO: would be better to add RBrace token to ast.ObjDecl
+		// and use its pos here.
+		o.errorf(d.Pos(), "missing '%s' in bytecodes", name)
+		return
+	}
+	if name == "RETURN" && endsWithCall(d.Body, op) {
+		return
+	}
+	o.emit(emitUint8(op.Data.(bytecodes.Opcode).Value, desc))
+}
+
+func (o *objectAssembler) stmt(stmt ast.Stmt) {
+	switch s := stmt.(type) {
+	case *ast.BadStmt:
+		o.errorf(s.Pos(), "bad statement")
+	case *ast.DeclStmt:
+		o.declStmt(s)
+	case *ast.LabeledStmt:
+		o.labels[s.Label.Name] = o.pc
+		o.stmt(s.Stmt)
+	case *ast.CallStmt:
+		o.callStmt(s)
+	}
+}
+
+func (o *objectAssembler) declStmt(stmt *ast.DeclStmt) {
+	switch d := stmt.Decl.(type) {
+	case *ast.BadDecl:
+		o.errorf(d.Pos(), "bad declaration")
+	case *ast.ObjDecl:
+		o.errorf(d.Pos(), "nested object declaration not allowed")
+	case *ast.GenDecl:
+		switch s := d.Spec.(type) {
+		case *ast.ValueSpec:
+			size, err := valueSpecSize(s)
+			if err != nil {
+				o.errorf(s.Pos(), "%v", err)
+				return
+			}
+			o.locals.add(s.Name.Name, s.Type, size)
+		case *ast.ParamSpec:
+			o.paramSpec(s)
+		}
+	}
+}
+
+func (o *objectAssembler) paramSpec(s *ast.ParamSpec) {
+	// TODO: should check that parameters are not declared
+	// after the first ObjDecl (and probably before the
+	// first ValueSpec too)
+	size, err := paramSpecSize(s)
+	if err != nil {
+		o.errorf(s.Pos(), "%v", err)
+		return
+	}
+	o.locals.add(s.Name.Name, tokenParamTypeToTokenValueType(s.Type), size)
+
+	o.emit(emitParamType(s.Type))
+	switch s.Type {
+	case token.IN_S, token.OUT_S, token.IO_S:
+		// TODO: should probably check size here to make sure
+		// we are not overflowing uint8
+		o.emit(emitUint8(uint8(size), "param size"))
+	}
+}
+
+// callStmt assembles an opcode and its arguments.
+func (o *objectAssembler) callStmt(s *ast.CallStmt) {
+	op := s.Op.Obj
+	if op == nil {
+		o.errorf(s.Op.Pos(), "unknown opcode")
+		return
+	}
+	if op.Kind != ast.Op {
+		o.errorf(s.Op.Pos(), "expecting opcode")
+		return
+	}
+
+	opcode := op.Data.(bytecodes.Opcode)
+	o.emit(emitUint8(opcode.Value, "opcode"))
+
+	params := o.callParams(s, opcode)
+	numArgs := len(params) // expected number of arguments
+
+	// PARVALUES is always the last parameter and matches any number of arguments
+	var values *bytecodes.Param
+	if n := len(params); n > 0 && params[n-1].Type == bytecodes.ParamTypeValues {
+		values = &params[n-1]
+	}
+
+	for n, arg := range s.Args {
+		// These are the "anything goes" settings for when there are too many
+		// arguments.
+		paramType, direction := bytecodes.ParamTypeVariable, bytecodes.DirectionIn
+		switch {
+		case values != nil && n >= len(params)-1:
+			paramType, direction = values.ElementType, values.Dir
+		case n < len(params):
+			paramType, direction = params[n].Type, params[n].Dir
+		}
+
+		// making the assumption that PARVALUES is always preceded by a length argument
+		if values != nil && n == len(params)-2 {
+			numArgs += o.countArg(arg) - 1
+		}
+		if paramType == bytecodes.ParamTypeNumberParams {
+			numArgs += o.countArg(arg)
+		}
+
+		i, err := o.expr(arg, paramType, direction)
+		if err != nil {
+			o.errorf(arg.Pos(), "%v", err)
+			continue
+		}
+		o.emit(i)
+	}
+
+	if numArgs != len(s.Args) {
+		o.errorf(s.Op.Pos(), "expecting %d arguments but have %d", numArgs, len(s.Args))
+	}
+}
+
+// countArg returns the value of an argument that specifies how many arguments
+// follow.
+func (o *objectAssembler) countArg(arg ast.Expr) int {
+	n, err := resolveConstInt(arg)
+	if err != nil {
+		o.errorf(arg.Pos(), "%v", err)
+		return 0
+	}
+	return int(n)
+}
+
+// callParams returns the parameters for a specific use of an opcode. For CALL
+// and opcodes with subcommands, these depend on the first argument.
+func (o *objectAssembler) callParams(s *ast.CallStmt, opcode bytecodes.Opcode) []bytecodes.Param {
+	if len(s.Args) == 0 || len(opcode.Params) == 0 {
+		return opcode.Params
+	}
+
+	first := opcode.Params[0]
+	ident, _ := s.Args[0].(*ast.Ident)
+
+	if s.Op.Name == "CALL" {
+		// TODO: could do further verification that this is a handle to a valid subcall
+		types, err := paramTypes(o.file, s.Args[0])
+		if err != nil && len(s.Args) > 1 {
+			o.errorf(s.Args[0].Pos(), "%v", err)
+		}
+		params := []bytecodes.Param{first}
+		for _, t := range types {
+			paramType, direction := tokenParamTypeToBytecodeParamType(t)
+			params = append(params, bytecodes.Param{Type: paramType, Dir: direction})
+		}
+		return params
+	}
+
+	if first.Type == bytecodes.ParamTypeSubparam {
+		if ident != nil {
+			if cmd, ok := first.Commands[ident.Name]; ok {
+				return append([]bytecodes.Param{first}, cmd.Params...)
+			}
+		}
+		o.errorf(s.Args[0].Pos(), "bad subparameter for opcode %s", s.Op.Name)
+	}
+
+	return opcode.Params
+}
+
+// resolveLabels fills in the bytes of all instructions that refer to a label.
+func (o *objectAssembler) resolveLabels() {
+	optimize := o.quirks&OptimizeLabels != 0
+
+	// The EV3-G desktop software optimizes the size of labels
+	if optimize {
+		for {
+			diff := optimizeLabels(o.instructions, o.labels, o.offset)
+			if diff == 0 {
+				break
+			}
+			o.pc -= diff
+		}
+	}
+
+	pc := o.offset
+	for _, i := range o.instructions {
+		pc += i.size
+		if i.label == nil {
+			continue
+		}
+		target, ok := o.labels[i.label.Name]
+		if !ok {
+			o.errorf(i.label.Pos(), "could not find matching label")
+			continue
+		}
+		// jumps are relative to the end of the label
+		if optimize {
+			i.Bytes = lcBytes(primparConst, target-pc)
+		} else {
+			// all labels need to be 3 bytes in size
+			i.Bytes = lc2Bytes(primparConst, int16(target-pc))
+		}
+	}
+}
+
+// sizes of the headers in bytes
+const (
+	programHeaderSize = 16
+	objectHeaderSize  = 12
+)
 
 func (p *Program) Write(w io.Writer) error {
 	// program header
