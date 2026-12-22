@@ -2,17 +2,20 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Note: the line below requires go >= 1.4 (it won't work on Debian jessie)
-//go:generate go-bindata -prefix data -pkg bytecodes data
-
+// Package bytecodes provides definitions of the bytecodes of the LMS2012 VM.
 package bytecodes
 
 import (
+	"embed"
 	"fmt"
 
+	"go.yaml.in/yaml/v3"
+
 	"github.com/ev3dev/lmsasm/ast"
-	"gopkg.in/yaml.v2"
 )
+
+//go:embed data/*.yml
+var data embed.FS
 
 type Defs struct {
 	Defines map[string]Define
@@ -21,22 +24,22 @@ type Defs struct {
 }
 
 type Opcode struct {
-	Desc    string ",omitempty"
+	Desc    string `yaml:",omitempty"`
 	Value   uint8
 	Params  []Param
-	Support *Support ",omitempty"
-	Remarks string   ",omitempty"
+	Support *Support `yaml:",omitempty"`
+	Remarks string   `yaml:",omitempty"`
 }
 
 type Param struct {
 	Name        string
-	Desc        string ",omitempty"
+	Desc        string `yaml:",omitempty"`
 	Type        ParamType
-	ElementType ParamType "element-type,omitempty"
+	ElementType ParamType `yaml:"element-type,omitempty"`
 	Dir         Direction
-	Commands    map[string]Command ",omitempty"
-	Enum        *Enum              ",omitempty"
-	Remarks     string             ",omitempty"
+	Commands    map[string]Command `yaml:",omitempty"`
+	Enum        *Enum              `yaml:",omitempty"`
+	Remarks     string             `yaml:",omitempty"`
 }
 
 type ParamType string
@@ -72,32 +75,32 @@ const (
 )
 
 type Command struct {
-	Desc    string ",omitempty"
+	Desc    string `yaml:",omitempty"`
 	Value   uint8
 	Params  []Param
-	Support *Support ",omitempty"
-	Remarks string   ",omitempty"
+	Support *Support `yaml:",omitempty"`
+	Remarks string   `yaml:",omitempty"`
 }
 
 type Enum struct {
-	Desc    string ",omitempty"
+	Desc    string `yaml:",omitempty"`
 	Members map[string]EnumMember
-	Support *Support ",omitempty"
-	Remarks string   ",omitempty"
+	Support *Support `yaml:",omitempty"`
+	Remarks string   `yaml:",omitempty"`
 }
 
 type EnumMember struct {
-	Desc    string ",omitempty"
+	Desc    string `yaml:",omitempty"`
 	Value   int32
-	Support *Support ",omitempty"
-	Remarks string   ",omitempty"
+	Support *Support `yaml:",omitempty"`
+	Remarks string   `yaml:",omitempty"`
 }
 
 type Define struct {
-	Desc    string ",omitempty"
+	Desc    string `yaml:",omitempty"`
 	Value   interface{}
-	Support *Support ",omitempty"
-	Remarks string   ",omitempty"
+	Support *Support `yaml:",omitempty"`
+	Remarks string   `yaml:",omitempty"`
 }
 
 type Support struct {
@@ -155,15 +158,17 @@ func (s *Support) Check(v SupportType) bool {
 	}
 }
 
-func GetDefs(name string) (defs Defs, err error) {
-	data, err := Asset(name + ".yml")
+func GetDefs(name string) (Defs, error) {
+	text, err := data.ReadFile("data/" + name + ".yml")
 	if err != nil {
-		return
+		return Defs{}, err
 	}
 
-	err = yaml.Unmarshal(data, &defs)
-
-	return
+	var defs Defs
+	if err := yaml.Unmarshal(text, &defs); err != nil {
+		return Defs{}, err
+	}
+	return defs, nil
 }
 
 func Scope(name string, support SupportType) (*ast.Scope, error) {
