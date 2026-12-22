@@ -768,7 +768,7 @@ func paramTypes(file *ast.File, expr ast.Expr) ([]token.ParamType, error) {
 				}
 			}
 			if len(paramTypes) != int(objDecl.ParamCount) {
-				panic("Missing parameters")
+				return nil, errors.New("Too many parameters")
 			}
 			return paramTypes, nil
 		}
@@ -991,6 +991,9 @@ func (a *Assembler) Assemble(options *AssembleOptions) (Program, error) {
 									paramType = opcode.Params[n].Type
 									direction = opcode.Params[n].Dir
 									expectedNumArgs = 1
+									if types, err := paramTypes(a.file, arg); err == nil {
+										expectedNumArgs = len(types) + 1
+									}
 								} else {
 									// If this is a CALL(), then lookup parameter types from the subcall object
 									paramTypes, err := paramTypes(a.file, s.Args[0])

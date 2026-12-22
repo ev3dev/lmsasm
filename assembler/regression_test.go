@@ -148,6 +148,26 @@ func TestOperatorPrecedence(t *testing.T) {
 	}
 }
 
+func TestCallArgumentCount(t *testing.T) {
+	tests := []struct {
+		args string
+		ok   bool
+	}{
+		{"s", false},
+		{"s,1", false},
+		{"s,1,2", true},
+		{"s,1,2,3", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.args, func(t *testing.T) {
+			_, err := assembleString(t, "vmthread main { CALL("+tt.args+") }\nsubcall s { IN_8 a IN_8 b }")
+			if ok := err == nil; ok != tt.ok {
+				t.Errorf("got error %v, want ok = %v", err, tt.ok)
+			}
+		})
+	}
+}
+
 func TestOverflow(t *testing.T) {
 	tests := []struct {
 		name string
