@@ -5,6 +5,7 @@
 package assembler
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/ev3dev/lmsasm/bytecodes"
@@ -54,6 +55,42 @@ func TestVariableSize(t *testing.T) {
 			}
 			if got := p.Objects[0].LocalSize; got != tt.want {
 				t.Errorf("local size = %d, want %d", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestImplicitReturn(t *testing.T) {
+	const (
+		opReturn    = 0x08
+		opObjectEnd = 0x0a
+	)
+	tests := []struct {
+		name string
+		body string
+		want []byte // the last bytes of the object
+	}{
+		{"empty", "", []byte{0, opReturn, opObjectEnd}},
+		{"no return", "NOP()", []byte{0x01, opReturn, opObjectEnd}},
+		{"explicit return", "NOP() RETURN()", []byte{0x01, opReturn, opObjectEnd}},
+		{"labeled return", "NOP() l: RETURN()", []byte{0x01, opReturn, opObjectEnd}},
+		// argument has same value as the RETURN opcode
+		{"argument is 8", "UI_DRAW(FILLWINDOW,0,0,8)", []byte{0, 0, 8, opReturn, opObjectEnd}},
+		// the jump needs to land on a RETURN
+		{"label after return", "JR(l) RETURN() l:", []byte{opReturn, opReturn, opObjectEnd}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p, err := assembleString(t, "subcall s {\n"+tt.body+"\n}")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []byte
+			for _, i := range p.Objects[0].Instructions {
+				got = append(got, i.Bytes...)
+			}
+			if !bytes.HasSuffix(got, tt.want) {
+				t.Errorf("got % x, want suffix % x", got, tt.want)
 			}
 		})
 	}

@@ -768,6 +768,24 @@ func paramTypes(file *ast.File, arg *ast.Ident) ([]token.ParamType, error) {
 	return nil, errors.New("Missing parameters")
 }
 
+// endsWithCall tests if the last statement in body is a call to op. A label after
+// the call counts as a statement since the label can be the target of a jump.
+func endsWithCall(body []ast.Stmt, op *ast.Object) bool {
+	if len(body) == 0 {
+		return false
+	}
+	stmt := body[len(body)-1]
+	for {
+		labeled, ok := stmt.(*ast.LabeledStmt)
+		if !ok {
+			break
+		}
+		stmt = labeled.Stmt
+	}
+	call, ok := stmt.(*ast.CallStmt)
+	return ok && call.Op.Obj == op
+}
+
 type variableInfo struct {
 	offset    int32
 	valueType token.ValueType
@@ -1023,9 +1041,9 @@ func (a *Assembler) Assemble(options *AssembleOptions) (Program, error) {
 
 			if d.Tok == token.SUBCALL {
 				if x, ok := a.file.Scope.Outer.Objects["RETURN"]; ok {
-					i := emitUint8(x.Data.(bytecodes.Opcode).Value, "return")
-					// skip implicit return if last instruction is RETURN
-					if !bytes.Equal(instructions[len(instructions)-1].Bytes, i.Bytes) {
+					// skip implicit return if last statement is RETURN
+					if !endsWithCall(d.Body, x) {
+						i := emitUint8(x.Data.(bytecodes.Opcode).Value, "return")
 						pc += i.size
 						instructions = append(instructions, i)
 					}
