@@ -401,7 +401,20 @@ func TestCall(t *testing.T) {
 		{"unknown", "vmthread main { CALL(s) }", nil},
 		{"too many parameters", "vmthread main { CALL(s) }\nsubcall s { " + manyParams + " }", nil},
 		{"jump to object", "vmthread main { JR(main) }", nil},
+		{"jump to subcommand", "vmthread main { JR(PLAY) }", nil},
+		{"jump to enum member", "vmthread main { JR(STOP) }", nil},
 		{"parentheses", "vmthread main { CALL((s)) }\nsubcall s { }", []byte{0x09, 2, 0, 0x0a}},
+
+		// The same name can be used for more than one thing.
+		{"label is subcommand", "vmthread main { PLAY: JR(PLAY) }", []byte{0x40, 0x82, 0xfc, 0xff, 0x0a}},
+		{"label is enum member", "vmthread main { STOP: JR(STOP) }", []byte{0x40, 0x82, 0xfc, 0xff, 0x0a}},
+		{"label after jump is subcommand", "vmthread main { JR(PLAY) PLAY: }", []byte{0x40, 0x82, 0, 0, 0x0a}},
+		{"label is object", "vmthread main { main: JR(main) }", []byte{0x40, 0x82, 0xfc, 0xff, 0x0a}},
+		{"label is define", "define x 1\nvmthread main { x: JR(x) }", []byte{0x40, 0x82, 0xfc, 0xff, 0x0a}},
+		{"object is enum member", "vmthread main { OBJECT_START(START) }\nvmthread START { }", []byte{0x05, 2, 0x0a}},
+		{"object is subcommand", "vmthread main { CALL(REPEAT) }\nsubcall REPEAT { }", []byte{0x09, 2, 0, 0x0a}},
+		{"object is label", "vmthread main { x: OBJECT_START(x) }\nvmthread x { }", []byte{0x05, 2, 0x0a}},
+		{"subcommand is object", "vmthread BREAK { SOUND(BREAK) }", []byte{0x94, 0, 0x0a}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -619,5 +632,37 @@ func TestOptimizeLabels(t *testing.T) {
 				t.Errorf("size = %d, want %d", p.Size, size)
 			}
 		})
+	}
+}
+
+// Not all subcommands are supported by all VMs.
+func TestUnsupportedSubcommand(t *testing.T) {
+	tests := []struct {
+		support bytecodes.SupportType
+		ok      bool
+	}{
+		{bytecodes.SupportTypeOfficial, true},
+		{bytecodes.SupportTypeXtended, false},
+	}
+	for _, tt := range tests {
+		// it doesn't matter if there is an object with the same name
+		for _, code := range []string{
+			"vmthread main { UI_DRAW(RECT,1,2,3,4,5) }",
+			"vmthread RECT { UI_DRAW(RECT,1,2,3,4,5) }",
+		} {
+			scope, err := bytecodes.Scope("ev3", tt.support)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fs := token.NewFileSet()
+			f, err := parser.ParseFile(fs, "test.lms", code, scope, parser.DeclarationErrors)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = New(fs, f).Assemble(&AssembleOptions{})
+			if ok := err == nil; ok != tt.ok {
+				t.Errorf("%s: %s: got error %v, want ok = %v", tt.support, code, err, tt.ok)
+			}
+		}
 	}
 }

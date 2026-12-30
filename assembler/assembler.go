@@ -473,6 +473,12 @@ func (o *objectAssembler) identExpr(ident *ast.Ident, paramType bytecodes.ParamT
 	if ident.Obj == nil {
 		return nil, errors.New("unknown identifier in expression")
 	}
+	if paramType == bytecodes.ParamTypeLabel {
+		_, isDefine := ident.Obj.Decl.(*ast.DefineSpec)
+		if ident.Obj.Kind != ast.Lbl && !isDefine {
+			return nil, fmt.Errorf("unknown label %s", ident.Name)
+		}
+	}
 	switch ident.Obj.Kind {
 	case ast.Con:
 		if direction != bytecodes.DirectionIn {
@@ -499,9 +505,6 @@ func (o *objectAssembler) identExpr(ident *ast.Ident, paramType bytecodes.ParamT
 			return nil, errors.New("unknown constant")
 		}
 	case ast.Obj:
-		if paramType == bytecodes.ParamTypeLabel {
-			return nil, fmt.Errorf("expecting label but %s is an object", ident.Name)
-		}
 		return emitObjIndex(ident.Obj.Decl.(*ast.ObjDecl)), nil
 	case ast.Var:
 		info, global, ok := o.lookup(ident.Name)
@@ -931,6 +934,10 @@ type objectAssembler struct {
 	locals  *dataArea
 	labels  map[string]int32 // offset in program
 
+	// names of all labels in the object, including ones after the current
+	// statement that are not in labels yet
+	labelNames map[string]bool
+
 	offset       int32 // start of the object in the program
 	pc           int32 // program counter
 	instructions []*Instruction
@@ -966,6 +973,14 @@ func (o *objectAssembler) assemble(d *ast.ObjDecl) *Object {
 		}
 		o.emit(emitUint8(uint8(numParams), "param count"))
 	}
+
+	o.labelNames = make(map[string]bool)
+	ast.Inspect(d, func(node ast.Node) bool {
+		if s, ok := node.(*ast.LabeledStmt); ok {
+			o.labelNames[s.Label.Name] = true
+		}
+		return true
+	})
 
 	for _, stmt := range d.Body {
 		o.stmt(stmt)
@@ -1058,6 +1073,45 @@ func (o *objectAssembler) paramSpec(s *ast.ParamSpec) {
 	}
 }
 
+// resolveName finds what arg refers to if it is a name.
+//
+// The parser doesn't know about parameters, so if there is more than one thing
+// with the same name, it could have picked one that can't be used for param. For
+// example, PLAY could be a label, an object or a subcommand.
+func (o *objectAssembler) resolveName(arg ast.Expr, param bytecodes.Param) ast.Expr {
+	ident, ok := arg.(*ast.Ident)
+	if !ok {
+		return arg
+	}
+
+	var obj *ast.Object
+	switch {
+	case param.Type == bytecodes.ParamTypeLabel:
+		if o.labelNames[ident.Name] {
+			obj = ast.NewObj(ast.Lbl, ident.Name)
+		}
+	case param.Type == bytecodes.ParamTypeSubparam:
+		// The scope only has the subcommands that are supported by the VM. If it
+		// isn't there, don't use something else with the same name.
+		obj = o.file.Scope.Outer.Lookup(ident.Name)
+		if obj == nil || obj.Kind != ast.Cmd {
+			return &ast.Ident{NamePos: ident.NamePos, Name: ident.Name}
+		}
+	case param.Name == "OBJID" && ident.Obj != nil:
+		// names from the source code, other than labels, were already resolved
+		_, isBytecode := ident.Obj.Decl.(*ast.Scope)
+		if isBytecode || ident.Obj.Kind == ast.Lbl {
+			if global := o.file.Scope.Lookup(ident.Name); global != nil && global.Kind == ast.Obj {
+				obj = global
+			}
+		}
+	}
+	if obj == nil {
+		return arg
+	}
+	return &ast.Ident{NamePos: ident.NamePos, Name: ident.Name, Obj: obj}
+}
+
 // callStmt assembles an opcode and its arguments.
 func (o *objectAssembler) callStmt(s *ast.CallStmt) {
 	op := s.Op.Obj
@@ -1089,23 +1143,23 @@ func (o *objectAssembler) callStmt(s *ast.CallStmt) {
 	for n, arg := range s.Args {
 		// These are the "anything goes" settings for when there are too many
 		// arguments.
-		paramType, direction := bytecodes.ParamTypeVariable, bytecodes.DirectionIn
+		param := bytecodes.Param{Type: bytecodes.ParamTypeVariable, Dir: bytecodes.DirectionIn}
 		switch {
 		case values != nil && n >= len(params)-1:
-			paramType, direction = values.ElementType, values.Dir
+			param.Type, param.Dir = values.ElementType, values.Dir
 		case n < len(params):
-			paramType, direction = params[n].Type, params[n].Dir
+			param = params[n]
 		}
 
 		// making the assumption that PARVALUES is always preceded by a length argument
 		if values != nil && n == len(params)-2 {
 			numArgs += o.countArg(arg) - 1
 		}
-		if paramType == bytecodes.ParamTypeNumberParams {
+		if param.Type == bytecodes.ParamTypeNumberParams {
 			numArgs += o.countArg(arg)
 		}
 
-		i, err := o.expr(arg, paramType, direction)
+		i, err := o.expr(o.resolveName(arg, param), param.Type, param.Dir)
 		if err != nil {
 			o.errorf(arg.Pos(), "%v", err)
 			continue
@@ -1144,7 +1198,7 @@ func (o *objectAssembler) callParams(s *ast.CallStmt, opcode bytecodes.Opcode) (
 	first := opcode.Params[0]
 
 	if s.Op.Name == "CALL" {
-		subcall, err := resolveSubcall(s.Args[0])
+		subcall, err := resolveSubcall(o.resolveName(s.Args[0], first))
 		if err != nil {
 			return nil, err
 		}
