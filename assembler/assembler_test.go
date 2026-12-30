@@ -457,6 +457,61 @@ func TestOverflow(t *testing.T) {
 	}
 }
 
+func TestQuirks(t *testing.T) {
+	const code = `
+vmthread a { l: JR(l) }
+vmthread b { l: JR(l) }
+`
+	scope, err := bytecodes.Scope("ev3", bytecodes.SupportTypeOfficial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		headers = 16 + 2*12
+		long    = "\x40\x82\xfc\xff\x0a" // offset is always 2 bytes
+		short   = "\x40\x3e\x0a"
+	)
+	tests := []struct {
+		name    string
+		quirks  QuirkFlags
+		want    string
+		offsets [2]int32
+	}{
+		{"none", 0, long + long, [2]int32{headers, headers + 5}},
+		{"labels", OptimizeLabels, short + short, [2]int32{headers, headers + 3}},
+		{"duplicate objects", OptimizeDuplicateObjects, long, [2]int32{headers, headers}},
+		{"both", OptimizeLabels | OptimizeDuplicateObjects, short, [2]int32{headers, headers}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fs := token.NewFileSet()
+			f, err := parser.ParseFile(fs, "test.lms", code, scope, parser.DeclarationErrors)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p, err := New(fs, f).Assemble(&AssembleOptions{Quirks: tt.quirks})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, o := range p.Objects {
+				if o.Offset != tt.offsets[i] {
+					t.Errorf("object %d: offset = %d, want %d", i, o.Offset, tt.offsets[i])
+				}
+			}
+			var buf bytes.Buffer
+			if err := p.Write(&buf); err != nil {
+				t.Fatal(err)
+			}
+			if int(p.Size) != buf.Len() {
+				t.Errorf("size = %d, but wrote %d bytes", p.Size, buf.Len())
+			}
+			if got := string(buf.Bytes()[headers:]); got != tt.want {
+				t.Errorf("got % x, want % x", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestHandleOffset(t *testing.T) {
 	tests := []struct {
 		offset int
@@ -477,6 +532,56 @@ func TestHandleOffset(t *testing.T) {
 			}
 			if got := p.Objects[0].Instructions[1].Bytes; !bytes.Equal(got, tt.want) {
 				t.Errorf("got % x, want % x", got, tt.want)
+			}
+		})
+	}
+}
+
+// Checks that each jump ends up at the right place after changing its size.
+func TestOptimizeLabels(t *testing.T) {
+	nops := func(n int) string { return strings.Repeat("NOP()\n", n) }
+	tests := []struct {
+		name string
+		body string
+		want []byte // without NOP
+	}{
+		{"forward", "JR(a) NOP() a:", []byte{0x40, 1, 0x0a}},
+		// optimizing the second jump also makes the first one shorter
+		{"forward over jump", "JR(a) JR(b) a: NOP() b:", []byte{0x40, 2, 0x40, 1, 0x0a}},
+		{"backward over jump", "a: NOP() JR(b) b: JR(a)", []byte{0x40, 0, 0x40, 0x3b, 0x0a}},
+		{"1 byte", "JR(a) " + nops(100) + "a:", []byte{0x40, 0x81, 100, 0x0a}},
+		{"2 bytes", "JR(a) " + nops(300) + "a:", []byte{0x40, 0x82, 0x2c, 0x01, 0x0a}},
+		// needs to be a special case because lcBytes() would use 4 bytes
+		{"longest backward", "a: " + nops(32764) + "JR(a)", []byte{0x40, 0x82, 0x00, 0x80, 0x0a}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			scope, err := bytecodes.Scope("ev3", bytecodes.SupportTypeOfficial)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fs := token.NewFileSet()
+			f, err := parser.ParseFile(fs, "test.lms", "vmthread main {\n"+tt.body+"\n}", scope, parser.DeclarationErrors)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p, err := New(fs, f).Assemble(&AssembleOptions{Quirks: OptimizeLabels})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []byte
+			size := 16 + 12
+			for _, i := range p.Objects[0].Instructions {
+				size += len(i.Bytes)
+				if !bytes.Equal(i.Bytes, []byte{0x01}) || i.Desc != "opcode" {
+					got = append(got, i.Bytes...)
+				}
+			}
+			if !bytes.Equal(got, tt.want) {
+				t.Errorf("got % x, want % x", got, tt.want)
+			}
+			if int(p.Size) != size {
+				t.Errorf("size = %d, want %d", p.Size, size)
 			}
 		})
 	}
