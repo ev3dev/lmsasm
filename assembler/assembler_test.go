@@ -378,6 +378,54 @@ func TestCallArgumentCount(t *testing.T) {
 	}
 }
 
+func TestCall(t *testing.T) {
+	manyParams := strings.Repeat("IN_8 a%d\n", 256)
+	for i := range 256 {
+		manyParams = strings.Replace(manyParams, "%d", fmt.Sprint(i), 1)
+	}
+
+	tests := []struct {
+		name string
+		code string
+		want []byte // bytes of the first object, nil if there should be an error
+	}{
+		{"subcall", "vmthread main { CALL(s,3) }\nsubcall s { IN_8 a }", []byte{0x09, 2, 1, 3, 0x0a}},
+		{"define", "define d s\nvmthread main { CALL(d,3) }\nsubcall s { IN_8 a }", []byte{0x09, 2, 1, 3, 0x0a}},
+		{"labeled parameter", "vmthread main { CALL(s,3) }\nsubcall s { l: IN_8 a }", []byte{0x09, 2, 1, 3, 0x0a}},
+		// only CALL has a parameter count
+		{"other opcode", "vmthread main { OBJECT_START(s) }\nsubcall s { }", []byte{0x05, 2, 0x0a}},
+		{"define with missing argument", "define d s\nvmthread main { CALL(d) }\nsubcall s { IN_8 a }", nil},
+		{"literal", "vmthread main { CALL(1) }", nil},
+		{"variable", "vmthread main { DATA16 x CALL(x) }", nil},
+		{"vmthread", "vmthread main { CALL(t) }\nvmthread t { }", nil},
+		{"unknown", "vmthread main { CALL(s) }", nil},
+		{"too many parameters", "vmthread main { CALL(s) }\nsubcall s { " + manyParams + " }", nil},
+		{"jump to object", "vmthread main { JR(main) }", nil},
+		{"parentheses", "vmthread main { CALL((s)) }\nsubcall s { }", []byte{0x09, 2, 0, 0x0a}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p, err := assembleString(t, tt.code)
+			if tt.want == nil {
+				if err == nil {
+					t.Error("expected an error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []byte
+			for _, i := range p.Objects[0].Instructions {
+				got = append(got, i.Bytes...)
+			}
+			if !bytes.Equal(got, tt.want) {
+				t.Errorf("got % x, want % x", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestOverflow(t *testing.T) {
 	tests := []struct {
 		name string

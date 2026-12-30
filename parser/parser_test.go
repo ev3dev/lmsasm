@@ -126,7 +126,7 @@ end:
 }`))
 	checkEqual(t, "token", d.Tok, token.SUBCALL)
 	checkEqual(t, "name", d.Name.Name, "mysub")
-	checkEqual(t, "parameter count", d.ParamCount, 1)
+	checkEqual(t, "parameter count", len(d.Params()), 1)
 	if len(d.Body) != 5 {
 		t.Fatalf("got %d statements, want 5", len(d.Body))
 	}

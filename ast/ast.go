@@ -298,15 +298,37 @@ type (
 
 	// An ObjDecl node represents a vmthread, subcall or block declaration.
 	ObjDecl struct {
-		Scope      *Scope      // local scope
-		TokPos     token.Pos   // position of Tok
-		Tok        token.Token // VMTHREAD, SUBCALL, BLOCK
-		Name       *Ident
-		Index      int32
-		ParamCount uint8
-		Body       []Stmt // statements in object
+		Scope  *Scope      // local scope
+		TokPos token.Pos   // position of Tok
+		Tok    token.Token // VMTHREAD, SUBCALL, BLOCK
+		Name   *Ident
+		Index  int32
+		Body   []Stmt // statements in object
 	}
 )
+
+// Params returns the parameters of the object in the order they were declared.
+func (d *ObjDecl) Params() []*ParamSpec {
+	var params []*ParamSpec
+	for _, stmt := range d.Body {
+		// declarations can have a label too
+		for {
+			labeled, ok := stmt.(*LabeledStmt)
+			if !ok {
+				break
+			}
+			stmt = labeled.Stmt
+		}
+		if s, ok := stmt.(*DeclStmt); ok {
+			if g, ok := s.Decl.(*GenDecl); ok {
+				if p, ok := g.Spec.(*ParamSpec); ok {
+					params = append(params, p)
+				}
+			}
+		}
+	}
+	return params
+}
 
 // Pos and End implementations for declaration nodes.
 

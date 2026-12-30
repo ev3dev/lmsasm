@@ -405,12 +405,8 @@ func emitHandle(variable variableInfo, global bool, paramType bytecodes.ParamTyp
 	return newInstruction(lc2Bytes(flags, int16(variable.offset)), desc), nil
 }
 
-func emitObjCall(obj *ast.ObjDecl) *Instruction {
-	b := lcBytes(primparConst, obj.Index+1)
-	if obj.Tok == token.SUBCALL {
-		b = append(b, obj.ParamCount)
-	}
-	return newInstruction(b, "object call")
+func emitObjIndex(obj *ast.ObjDecl) *Instruction {
+	return newInstruction(lcBytes(primparConst, obj.Index+1), "object index")
 }
 
 // expr encodes an expression that is used as an argument for a parameter with
@@ -482,7 +478,10 @@ func (o *objectAssembler) identExpr(ident *ast.Ident, paramType bytecodes.ParamT
 			return nil, errors.New("unknown constant")
 		}
 	case ast.Obj:
-		return emitObjCall(ident.Obj.Decl.(*ast.ObjDecl)), nil
+		if paramType == bytecodes.ParamTypeLabel {
+			return nil, fmt.Errorf("expecting label but %s is an object", ident.Name)
+		}
+		return emitObjIndex(ident.Obj.Decl.(*ast.ObjDecl)), nil
 	case ast.Var:
 		info, global, ok := o.lookup(ident.Name)
 		if !ok {
@@ -694,28 +693,27 @@ func tokenParamTypeToTokenValueType(paramType token.ParamType) token.ValueType {
 	panic("bad token.ParamType")
 }
 
-func paramTypes(file *ast.File, expr ast.Expr) ([]token.ParamType, error) {
-	arg, ok := expr.(*ast.Ident)
+// resolveSubcall returns the subcall that expr refers to.
+func resolveSubcall(expr ast.Expr) (*ast.ObjDecl, error) {
+	if paren, ok := expr.(*ast.ParenExpr); ok {
+		return resolveSubcall(paren.X)
+	}
+	ident, ok := expr.(*ast.Ident)
 	if !ok {
 		return nil, errors.New("first argument must be the name of a subcall")
 	}
-	for _, decl := range file.Decls {
-		if objDecl, ok := decl.(*ast.ObjDecl); ok && objDecl.Name.Name == arg.Name {
-			paramTypes := make([]token.ParamType, 0, objDecl.ParamCount)
-			for _, stmt := range objDecl.Body {
-				if x, ok := stmt.(*ast.DeclStmt); ok {
-					if y, ok := x.Decl.(*ast.GenDecl); ok && y.Tok == token.PARAMTYPE {
-						paramTypes = append(paramTypes, y.Spec.(*ast.ParamSpec).Type)
-					}
-				}
-			}
-			if len(paramTypes) != int(objDecl.ParamCount) {
-				return nil, errors.New("too many parameters")
-			}
-			return paramTypes, nil
-		}
+	if ident.Obj == nil {
+		return nil, fmt.Errorf("unknown subcall %s", ident.Name)
 	}
-	return nil, fmt.Errorf("unknown subcall %s", arg.Name)
+	switch d := ident.Obj.Decl.(type) {
+	case *ast.ObjDecl:
+		if d.Tok == token.SUBCALL {
+			return d, nil
+		}
+	case *ast.DefineSpec:
+		return resolveSubcall(d.Value)
+	}
+	return nil, fmt.Errorf("%s is not a subcall", ident.Name)
 }
 
 // endsWithCall tests if the last statement in body is a call to op. A label after
@@ -933,7 +931,11 @@ func (o *objectAssembler) assemble(d *ast.ObjDecl) *Object {
 		obj.Trigger = 1
 	case token.SUBCALL:
 		obj.Trigger = 1
-		o.emit(emitUint8(d.ParamCount, "param count"))
+		numParams := len(d.Params())
+		if numParams > math.MaxUint8 {
+			o.errorf(d.Name.Pos(), "too many parameters")
+		}
+		o.emit(emitUint8(uint8(numParams), "param count"))
 	}
 
 	for _, stmt := range d.Body {
@@ -1040,7 +1042,11 @@ func (o *objectAssembler) callStmt(s *ast.CallStmt) {
 	opcode := op.Data.(bytecodes.Opcode)
 	o.emit(emitUint8(opcode.Value, "opcode"))
 
-	params := o.callParams(s, opcode)
+	params, err := o.callParams(s, opcode)
+	if err != nil {
+		o.errorf(s.Args[0].Pos(), "%v", err)
+		return
+	}
 	numArgs := len(params) // expected number of arguments
 
 	// PARVALUES is always the last parameter and matches any number of arguments
@@ -1074,6 +1080,11 @@ func (o *objectAssembler) callStmt(s *ast.CallStmt) {
 			continue
 		}
 		o.emit(i)
+
+		// CALL has an implicit argument after the name of the subcall
+		if n == 0 && s.Op.Name == "CALL" {
+			o.emit(emitUint8(uint8(len(params)-1), "param count"))
+		}
 	}
 
 	if numArgs != len(s.Args) {
@@ -1094,38 +1105,36 @@ func (o *objectAssembler) countArg(arg ast.Expr) int {
 
 // callParams returns the parameters for a specific use of an opcode. For CALL
 // and opcodes with subcommands, these depend on the first argument.
-func (o *objectAssembler) callParams(s *ast.CallStmt, opcode bytecodes.Opcode) []bytecodes.Param {
+func (o *objectAssembler) callParams(s *ast.CallStmt, opcode bytecodes.Opcode) ([]bytecodes.Param, error) {
 	if len(s.Args) == 0 || len(opcode.Params) == 0 {
-		return opcode.Params
+		return opcode.Params, nil
 	}
 
 	first := opcode.Params[0]
-	ident, _ := s.Args[0].(*ast.Ident)
 
 	if s.Op.Name == "CALL" {
-		// TODO: could do further verification that this is a handle to a valid subcall
-		types, err := paramTypes(o.file, s.Args[0])
-		if err != nil && len(s.Args) > 1 {
-			o.errorf(s.Args[0].Pos(), "%v", err)
+		subcall, err := resolveSubcall(s.Args[0])
+		if err != nil {
+			return nil, err
 		}
 		params := []bytecodes.Param{first}
-		for _, t := range types {
-			paramType, direction := tokenParamTypeToBytecodeParamType(t)
+		for _, p := range subcall.Params() {
+			paramType, direction := tokenParamTypeToBytecodeParamType(p.Type)
 			params = append(params, bytecodes.Param{Type: paramType, Dir: direction})
 		}
-		return params
+		return params, nil
 	}
 
 	if first.Type == bytecodes.ParamTypeSubparam {
-		if ident != nil {
+		if ident, ok := s.Args[0].(*ast.Ident); ok {
 			if cmd, ok := first.Commands[ident.Name]; ok {
-				return append([]bytecodes.Param{first}, cmd.Params...)
+				return append([]bytecodes.Param{first}, cmd.Params...), nil
 			}
 		}
-		o.errorf(s.Args[0].Pos(), "bad subparameter for opcode %s", s.Op.Name)
+		return nil, fmt.Errorf("bad subparameter for opcode %s", s.Op.Name)
 	}
 
-	return opcode.Params
+	return opcode.Params, nil
 }
 
 // resolveLabels fills in the bytes of all instructions that refer to a label.

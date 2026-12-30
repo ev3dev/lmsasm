@@ -288,7 +288,7 @@ func (p *parser) parseIdent() *ast.Ident {
 // ----------------------------------------------------------------------------
 // Blocks
 
-func (p *parser) parseStmtList() (paramCount uint8, list []ast.Stmt) {
+func (p *parser) parseStmtList() (list []ast.Stmt) {
 	if p.trace {
 		defer un(trace(p, "StatementList"))
 	}
@@ -296,21 +296,12 @@ func (p *parser) parseStmtList() (paramCount uint8, list []ast.Stmt) {
 	for p.tok != token.RBRACE && p.tok != token.EOF {
 		s := p.parseStmt()
 		list = append(list, s)
-
-		// counting parameters...
-		if d, ok := s.(*ast.DeclStmt); ok {
-			if g, ok := d.Decl.(*ast.GenDecl); ok {
-				if _, ok := g.Spec.(*ast.ParamSpec); ok {
-					paramCount++
-				}
-			}
-		}
 	}
 
 	return
 }
 
-func (p *parser) parseBody() (scope *ast.Scope, paramCount uint8, list []ast.Stmt) {
+func (p *parser) parseBody() (scope *ast.Scope, list []ast.Stmt) {
 	if p.trace {
 		defer un(trace(p, "Body"))
 	}
@@ -319,7 +310,7 @@ func (p *parser) parseBody() (scope *ast.Scope, paramCount uint8, list []ast.Stm
 	p.openScope()
 	p.openLabelScope()
 	scope = p.topScope
-	paramCount, list = p.parseStmtList()
+	list = p.parseStmtList()
 	p.closeLabelScope()
 	p.closeScope()
 	_ = p.expect(token.RBRACE)
@@ -587,7 +578,7 @@ func (p *parser) parseObjDecl(tok token.Token) ast.Decl {
 	pos := p.pos
 	_ = p.expect(token.IDENT)
 	name := p.parseIdent()
-	scope, paramCount, body := p.parseBody()
+	scope, body := p.parseBody()
 
 	var index int32
 	for _, o := range p.topScope.Objects {
@@ -597,13 +588,12 @@ func (p *parser) parseObjDecl(tok token.Token) ast.Decl {
 	}
 
 	obj := &ast.ObjDecl{
-		Scope:      scope,
-		TokPos:     pos,
-		Tok:        tok,
-		Name:       name,
-		Index:      index,
-		ParamCount: paramCount,
-		Body:       body,
+		Scope:  scope,
+		TokPos: pos,
+		Tok:    tok,
+		Name:   name,
+		Index:  index,
+		Body:   body,
 	}
 	p.declare(obj, nil, p.topScope, ast.Obj, name)
 
