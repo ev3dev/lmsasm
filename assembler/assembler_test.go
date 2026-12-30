@@ -426,20 +426,57 @@ func TestCall(t *testing.T) {
 	}
 }
 
+// These used to silently wrap around.
 func TestOverflow(t *testing.T) {
+	nops := func(n int) string { return strings.Repeat("NOP()\n", n) }
 	tests := []struct {
 		name string
 		code string
 		ok   bool
 	}{
+		{"negative size", "ARRAY8 x (0 - 5)", false},
 		{"biggest array", "ARRAY32 x 0x1fffffff", true},
 		{"array too big", "ARRAY32 x 0x20000000", false},
+		{"total too big", "ARRAY8 x 0x7fffffff\nDATA8 y", false},
+		{"local total too big", "vmthread main { ARRAY8 x 0x7fffffff DATA8 y }", false},
+		{"constant too big", "ARRAY8 x (65536 * 65536)", false},
+		{"biggest string parameter", "subcall s { IN_S x 255 }", true},
+		{"string parameter too big", "subcall s { IN_S x 256 }", false},
+		{"longest forward jump", "vmthread main { JR(l)\n" + nops(32767) + "l: }", true},
+		{"forward jump too long", "vmthread main { JR(l)\n" + nops(32768) + "l: }", false},
+		{"longest backward jump", "vmthread main { l:\n" + nops(32764) + "JR(l) }", true},
+		{"backward jump too long", "vmthread main { l:\n" + nops(32765) + "JR(l) }", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := assembleString(t, tt.code)
 			if ok := err == nil; ok != tt.ok {
 				t.Errorf("got error %v, want ok = %v", err, tt.ok)
+			}
+		})
+	}
+}
+
+func TestHandleOffset(t *testing.T) {
+	tests := []struct {
+		offset int
+		want   []byte
+	}{
+		{2, []byte{0xf1, 2}},
+		{126, []byte{0xf1, 126}},
+		{128, []byte{0xf2, 0x80, 0x00}},
+		{40000, []byte{0xf2, 0x40, 0x9c}},
+		{65534, []byte{0xf2, 0xfe, 0xff}},
+		{65536, []byte{0xf3, 0x00, 0x00, 0x01, 0x00}},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprint(tt.offset), func(t *testing.T) {
+			p, err := assembleString(t, fmt.Sprintf("ARRAY8 a %d\nHANDLE h\nDATA8 x\nvmthread main { MOVE8_8(@h,x) }", tt.offset))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := p.Objects[0].Instructions[1].Bytes; !bytes.Equal(got, tt.want) {
+				t.Errorf("got % x, want % x", got, tt.want)
 			}
 		})
 	}

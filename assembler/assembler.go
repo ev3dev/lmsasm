@@ -63,21 +63,27 @@ func resolveConstInt(expr ast.Expr) (int32, error) {
 		if err != nil {
 			return 0, err
 		}
+		// the result of any operation on two int32 fits in int64
+		var v int64
 		switch e.Op {
 		case token.ADD:
-			return x + y, nil
+			v = int64(x) + int64(y)
 		case token.SUB:
-			return x - y, nil
+			v = int64(x) - int64(y)
 		case token.MUL:
-			return x * y, nil
+			v = int64(x) * int64(y)
 		case token.QUO:
 			if y == 0 {
 				return 0, errors.New("division by zero")
 			}
-			return x / y, nil
+			v = int64(x) / int64(y)
 		default:
 			return 0, errors.New("unknown binary operator")
 		}
+		if v < math.MinInt32 || v > math.MaxInt32 {
+			return 0, errors.New("integer overflow in constant expression")
+		}
+		return int32(v), nil
 	default:
 		return 0, errors.New("expecting constant expression")
 	}
@@ -137,6 +143,9 @@ func arraySize(length ast.Expr, elementSize int32) (int32, error) {
 	if err != nil {
 		return 0, err
 	}
+	if n < 0 {
+		return 0, errors.New("array size cannot be negative")
+	}
 	if n > math.MaxInt32/elementSize {
 		return 0, errors.New("array is too big")
 	}
@@ -153,14 +162,22 @@ func paramSpecSize(spec *ast.ParamSpec) (int32, error) {
 	case token.IN_32, token.OUT_32, token.IO_32, token.IN_F, token.OUT_F, token.IO_F:
 		return 4, nil
 	case token.IN_S, token.OUT_S, token.IO_S:
-		return resolveConstInt(spec.Length)
+		size, err := resolveConstInt(spec.Length)
+		if err != nil {
+			return 0, err
+		}
+		// the size is encoded as a single byte
+		if size < 0 || size > math.MaxUint8 {
+			return 0, errors.New("string parameter size must be between 0 and 255")
+		}
+		return size, nil
 	default:
 		return 0, fmt.Errorf("unknown parameter data type %q", spec.Type)
 	}
 }
 
 // align rounds val up to the next multiple of size.
-func align(val, size int32) int32 {
+func align(val, size int64) int64 {
 	return (val + size - 1) / size * size
 }
 
@@ -402,7 +419,11 @@ func emitHandle(variable variableInfo, global bool, paramType bytecodes.ParamTyp
 	if -128 < variable.offset && variable.offset < 128 {
 		return newInstruction([]byte{primparLong | flags | primpar1Byte, byte(variable.offset)}, desc), nil
 	}
-	return newInstruction(lc2Bytes(flags, int16(variable.offset)), desc), nil
+	// offsets are unsigned, so all 16 bits can be used
+	if variable.offset <= math.MaxUint16 {
+		return newInstruction(lc2Bytes(flags, int16(variable.offset)), desc), nil
+	}
+	return newInstruction(lc4Bytes(flags, uint32(variable.offset)), desc), nil
 }
 
 func emitObjIndex(obj *ast.ObjDecl) *Instruction {
@@ -796,13 +817,19 @@ func newDataArea() *dataArea {
 }
 
 // add allocates space for a new variable.
-func (d *dataArea) add(name string, valueType token.ValueType, size int32) {
+func (d *dataArea) add(name string, valueType token.ValueType, size int32) error {
+	offset := int64(d.size)
 	// The official assembler only considers the total size, even for arrays
 	if size == 2 || size == 4 {
-		d.size = align(d.size, size)
+		offset = align(offset, int64(size))
 	}
-	d.vars[name] = variableInfo{d.size, valueType}
-	d.size += size
+	end := offset + int64(size)
+	if end > math.MaxInt32 {
+		return errors.New("variables use too much memory")
+	}
+	d.vars[name] = variableInfo{int32(offset), valueType}
+	d.size = int32(end)
+	return nil
 }
 
 func (a *Assembler) errorf(pos token.Pos, format string, args ...any) {
@@ -841,7 +868,9 @@ func (a *Assembler) Assemble(options *AssembleOptions) (Program, error) {
 					a.errorf(s.Length.Pos(), "%v", err)
 					continue
 				}
-				globals.add(s.Name.Name, s.Type, size)
+				if err := globals.add(s.Name.Name, s.Type, size); err != nil {
+					a.errorf(s.Pos(), "%v", err)
+				}
 			case *ast.ParamSpec:
 				a.errorf(d.Pos(), "parameter declaration in global scope")
 			}
@@ -1000,7 +1029,9 @@ func (o *objectAssembler) declStmt(stmt *ast.DeclStmt) {
 				o.errorf(s.Pos(), "%v", err)
 				return
 			}
-			o.locals.add(s.Name.Name, s.Type, size)
+			if err := o.locals.add(s.Name.Name, s.Type, size); err != nil {
+				o.errorf(s.Pos(), "%v", err)
+			}
 		case *ast.ParamSpec:
 			o.paramSpec(s)
 		}
@@ -1016,13 +1047,13 @@ func (o *objectAssembler) paramSpec(s *ast.ParamSpec) {
 		o.errorf(s.Pos(), "%v", err)
 		return
 	}
-	o.locals.add(s.Name.Name, tokenParamTypeToTokenValueType(s.Type), size)
+	if err := o.locals.add(s.Name.Name, tokenParamTypeToTokenValueType(s.Type), size); err != nil {
+		o.errorf(s.Pos(), "%v", err)
+	}
 
 	o.emit(emitParamType(s.Type))
 	switch s.Type {
 	case token.IN_S, token.OUT_S, token.IO_S:
-		// TODO: should probably check size here to make sure
-		// we are not overflowing uint8
 		o.emit(emitUint8(uint8(size), "param size"))
 	}
 }
@@ -1139,10 +1170,8 @@ func (o *objectAssembler) callParams(s *ast.CallStmt, opcode bytecodes.Opcode) (
 
 // resolveLabels fills in the bytes of all instructions that refer to a label.
 func (o *objectAssembler) resolveLabels() {
-	optimize := o.quirks&OptimizeLabels != 0
-
 	// The EV3-G desktop software optimizes the size of labels
-	if optimize {
+	if o.quirks&OptimizeLabels != 0 {
 		for {
 			diff := optimizeLabels(o.instructions, o.labels, o.offset)
 			if diff == 0 {
@@ -1164,11 +1193,14 @@ func (o *objectAssembler) resolveLabels() {
 			continue
 		}
 		// jumps are relative to the end of the label
-		if optimize {
-			i.Bytes = lcBytes(primparConst, target-pc)
-		} else {
-			// all labels need to be 3 bytes in size
+		if offset := target - pc; offset < math.MinInt16 || offset > math.MaxInt16 {
+			o.errorf(i.label.Pos(), "label is too far away")
+			continue
+		}
+		if i.size == labelSize {
 			i.Bytes = lc2Bytes(primparConst, int16(target-pc))
+		} else {
+			i.Bytes = lcBytes(primparConst, target-pc)
 		}
 	}
 }
