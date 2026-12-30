@@ -415,6 +415,23 @@ func TestCall(t *testing.T) {
 		{"object is subcommand", "vmthread main { CALL(REPEAT) }\nsubcall REPEAT { }", []byte{0x09, 2, 0, 0x0a}},
 		{"object is label", "vmthread main { x: OBJECT_START(x) }\nvmthread x { }", []byte{0x05, 2, 0x0a}},
 		{"subcommand is object", "vmthread BREAK { SOUND(BREAK) }", []byte{0x94, 0, 0x0a}},
+		{"object in parentheses", "vmthread main { OBJECT_START((START)) }\nvmthread START { }", []byte{0x05, 2, 0x0a}},
+		{"object with bang", "vmthread main { OBJECT_START(!START) }\nvmthread START { }", []byte{0x05, 2, 0x0a}},
+		{"built-in before object", "define x START\nvmthread main { OBJECT_START(x) }\nvmthread START { }", []byte{0x05, 8, 0x0a}},
+		{"label in define", "define x l\nvmthread main { l: JR(x) }", nil},
+		{"subcommand and label in define", "define x PLAY\nvmthread main { PLAY: JR(x) }", nil},
+		{"subcall in parentheses", "vmthread main { CALL((REPEAT)) }\nsubcall REPEAT { }", []byte{0x09, 2, 0, 0x0a}},
+		{"subcall in define", "define x REPEAT\nvmthread main { CALL(x) }\nsubcall REPEAT { }", nil},
+		{"label in parentheses", "vmthread main { PLAY: JR((PLAY)) }", []byte{0x40, 0x82, 0xfc, 0xff, 0x0a}},
+		{"label with bang", "vmthread main { PLAY: JR(!PLAY) }", []byte{0x40, 0x82, 0xfc, 0xff, 0x0a}},
+		{"label with plus", "vmthread main { PLAY: JR(+PLAY) }", []byte{0x40, 0x82, 0xfc, 0xff, 0x0a}},
+		{"label is variable with bang", "vmthread main { DATA32 x x: JR(!x) }", []byte{0x40, 0x82, 0xfc, 0xff, 0x0a}},
+		// the object has to be declared first to hide the opcode
+		{"object is opcode", "vmthread SLEEP { }\nvmthread main { SLEEP() }", []byte{0x0a}},
+		{"define is opcode", "define SLEEP 1\nvmthread main { SLEEP() }", []byte{0x0b, 0x0a}},
+		{"variable is opcode", "vmthread main { DATA8 SLEEP SLEEP() }", []byte{0x0b, 0x0a}},
+		{"object is not an opcode", "vmthread main { main() }", nil},
+		{"subcommand is not an opcode", "vmthread main { PLAY() }", nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

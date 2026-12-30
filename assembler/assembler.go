@@ -431,13 +431,15 @@ func emitObjIndex(obj *ast.ObjDecl) *Instruction {
 }
 
 // expr encodes an expression that is used as an argument for a parameter with
-// the given type and direction.
-func (o *objectAssembler) expr(expr ast.Expr, paramType bytecodes.ParamType, direction bytecodes.Direction) (*Instruction, error) {
+// the given type and direction. param is the parameter from the definition of the
+// opcode. It is only used to find out what names refer to, so it stays the same
+// when the type isn't checked because of the bang operator.
+func (o *objectAssembler) expr(expr ast.Expr, param bytecodes.Param, paramType bytecodes.ParamType, direction bytecodes.Direction) (*Instruction, error) {
 	switch e := expr.(type) {
 	case *ast.BadExpr:
 		return nil, errors.New("bad expression")
 	case *ast.Ident:
-		return o.identExpr(e, paramType, direction)
+		return o.identExpr(e, param, paramType, direction)
 	case *ast.BasicLit:
 		if direction != bytecodes.DirectionIn {
 			return nil, errors.New("using literal on out parameter")
@@ -454,9 +456,9 @@ func (o *objectAssembler) expr(expr ast.Expr, paramType bytecodes.ParamType, dir
 			return nil, errors.New("bad literal")
 		}
 	case *ast.ParenExpr:
-		return o.expr(e.X, paramType, direction)
+		return o.expr(e.X, param, paramType, direction)
 	case *ast.UnaryExpr:
-		return o.unaryExpr(e, paramType, direction)
+		return o.unaryExpr(e, param, paramType, direction)
 	case *ast.BinaryExpr:
 		// TODO: should handle types other than int
 		i, err := resolveConstInt(e)
@@ -469,7 +471,8 @@ func (o *objectAssembler) expr(expr ast.Expr, paramType bytecodes.ParamType, dir
 	}
 }
 
-func (o *objectAssembler) identExpr(ident *ast.Ident, paramType bytecodes.ParamType, direction bytecodes.Direction) (*Instruction, error) {
+func (o *objectAssembler) identExpr(ident *ast.Ident, param bytecodes.Param, paramType bytecodes.ParamType, direction bytecodes.Direction) (*Instruction, error) {
+	ident = o.resolveName(ident, param)
 	if ident.Obj == nil {
 		return nil, errors.New("unknown identifier in expression")
 	}
@@ -500,7 +503,9 @@ func (o *objectAssembler) identExpr(ident *ast.Ident, paramType bytecodes.ParamT
 			return emitEnum(c.Value, paramType)
 		case nil:
 			d := ident.Obj.Decl.(*ast.DefineSpec)
-			return o.expr(d.Value, paramType, direction)
+			// The meaning of names in the value doesn't depend on where the
+			// define is used, so don't pass on param.
+			return o.expr(d.Value, bytecodes.Param{}, paramType, direction)
 		default:
 			return nil, errors.New("unknown constant")
 		}
@@ -531,7 +536,7 @@ func (o *objectAssembler) identExpr(ident *ast.Ident, paramType bytecodes.ParamT
 	}
 }
 
-func (o *objectAssembler) unaryExpr(e *ast.UnaryExpr, paramType bytecodes.ParamType, direction bytecodes.Direction) (*Instruction, error) {
+func (o *objectAssembler) unaryExpr(e *ast.UnaryExpr, param bytecodes.Param, paramType bytecodes.ParamType, direction bytecodes.Direction) (*Instruction, error) {
 	switch e.Op {
 	case token.AT:
 		ident, ok := e.X.(*ast.Ident)
@@ -545,9 +550,9 @@ func (o *objectAssembler) unaryExpr(e *ast.UnaryExpr, paramType bytecodes.ParamT
 		return emitHandle(info, global, paramType)
 	case token.BANG:
 		// bang operator lets us pass anything as a parameter - unsafe!
-		return o.expr(e.X, bytecodes.ParamTypeVariable, bytecodes.DirectionIn)
+		return o.expr(e.X, param, bytecodes.ParamTypeVariable, bytecodes.DirectionIn)
 	case token.ADD:
-		return o.expr(e.X, paramType, direction)
+		return o.expr(e.X, param, paramType, direction)
 	case token.SUB:
 		lit, ok := e.X.(*ast.BasicLit)
 		if !ok {
@@ -717,15 +722,17 @@ func tokenParamTypeToTokenValueType(paramType token.ParamType) token.ValueType {
 	panic("bad token.ParamType")
 }
 
-// resolveSubcall returns the subcall that expr refers to.
-func resolveSubcall(expr ast.Expr) (*ast.ObjDecl, error) {
+// resolveSubcall returns the subcall that expr refers to. param is the first
+// parameter of CALL.
+func (o *objectAssembler) resolveSubcall(expr ast.Expr, param bytecodes.Param) (*ast.ObjDecl, error) {
 	if paren, ok := expr.(*ast.ParenExpr); ok {
-		return resolveSubcall(paren.X)
+		return o.resolveSubcall(paren.X, param)
 	}
 	ident, ok := expr.(*ast.Ident)
 	if !ok {
 		return nil, errors.New("first argument must be the name of a subcall")
 	}
+	ident = o.resolveName(ident, param)
 	if ident.Obj == nil {
 		return nil, fmt.Errorf("unknown subcall %s", ident.Name)
 	}
@@ -735,14 +742,15 @@ func resolveSubcall(expr ast.Expr) (*ast.ObjDecl, error) {
 			return d, nil
 		}
 	case *ast.DefineSpec:
-		return resolveSubcall(d.Value)
+		return o.resolveSubcall(d.Value, bytecodes.Param{})
 	}
 	return nil, fmt.Errorf("%s is not a subcall", ident.Name)
 }
 
-// endsWithCall tests if the last statement in body is a call to op. A label after
-// the call counts as a statement since the label can be the target of a jump.
-func endsWithCall(body []ast.Stmt, op *ast.Object) bool {
+// endsWithCall tests if the last statement in body is a call to the opcode with
+// the given name. A label after the call counts as a statement since the label
+// can be the target of a jump.
+func endsWithCall(body []ast.Stmt, name string) bool {
 	if len(body) == 0 {
 		return false
 	}
@@ -755,7 +763,7 @@ func endsWithCall(body []ast.Stmt, op *ast.Object) bool {
 		stmt = labeled.Stmt
 	}
 	call, ok := stmt.(*ast.CallStmt)
-	return ok && call.Op.Obj == op
+	return ok && call.Op.Name == name
 }
 
 // checkDefines reports an error for each define in file that directly or
@@ -958,6 +966,16 @@ func (o *objectAssembler) lookup(name string) (info variableInfo, global, ok boo
 	return info, true, ok
 }
 
+// lookupOpcode finds an opcode by name. It returns nil if there isn't one. Names
+// from the source code don't hide opcodes since they can't be called.
+func (o *objectAssembler) lookupOpcode(name string) *ast.Object {
+	op := o.file.Scope.Outer.Lookup(name)
+	if op == nil || op.Kind != ast.Op {
+		return nil
+	}
+	return op
+}
+
 func (o *objectAssembler) assemble(d *ast.ObjDecl) *Object {
 	obj := &Object{Offset: o.offset}
 
@@ -1003,14 +1021,14 @@ func (o *objectAssembler) assemble(d *ast.ObjDecl) *Object {
 // implicitOp emits the opcode with the given name unless the last statement of
 // the object is already an explicit call to it.
 func (o *objectAssembler) implicitOp(d *ast.ObjDecl, name, desc string) {
-	op := o.file.Scope.Outer.Lookup(name)
+	op := o.lookupOpcode(name)
 	if op == nil {
 		// TODO: would be better to add RBrace token to ast.ObjDecl
 		// and use its pos here.
 		o.errorf(d.Pos(), "missing '%s' in bytecodes", name)
 		return
 	}
-	if name == "RETURN" && endsWithCall(d.Body, op) {
+	if name == "RETURN" && endsWithCall(d.Body, name) {
 		return
 	}
 	o.emit(emitUint8(op.Data.(bytecodes.Opcode).Value, desc))
@@ -1073,17 +1091,12 @@ func (o *objectAssembler) paramSpec(s *ast.ParamSpec) {
 	}
 }
 
-// resolveName finds what arg refers to if it is a name.
+// resolveName finds what ident refers to when it is used in an argument for param.
 //
 // The parser doesn't know about parameters, so if there is more than one thing
 // with the same name, it could have picked one that can't be used for param. For
 // example, PLAY could be a label, an object or a subcommand.
-func (o *objectAssembler) resolveName(arg ast.Expr, param bytecodes.Param) ast.Expr {
-	ident, ok := arg.(*ast.Ident)
-	if !ok {
-		return arg
-	}
-
+func (o *objectAssembler) resolveName(ident *ast.Ident, param bytecodes.Param) *ast.Ident {
 	var obj *ast.Object
 	switch {
 	case param.Type == bytecodes.ParamTypeLabel:
@@ -1107,20 +1120,16 @@ func (o *objectAssembler) resolveName(arg ast.Expr, param bytecodes.Param) ast.E
 		}
 	}
 	if obj == nil {
-		return arg
+		return ident
 	}
 	return &ast.Ident{NamePos: ident.NamePos, Name: ident.Name, Obj: obj}
 }
 
 // callStmt assembles an opcode and its arguments.
 func (o *objectAssembler) callStmt(s *ast.CallStmt) {
-	op := s.Op.Obj
+	op := o.lookupOpcode(s.Op.Name)
 	if op == nil {
-		o.errorf(s.Op.Pos(), "unknown opcode")
-		return
-	}
-	if op.Kind != ast.Op {
-		o.errorf(s.Op.Pos(), "expecting opcode")
+		o.errorf(s.Op.Pos(), "unknown opcode %s", s.Op.Name)
 		return
 	}
 
@@ -1159,7 +1168,7 @@ func (o *objectAssembler) callStmt(s *ast.CallStmt) {
 			numArgs += o.countArg(arg)
 		}
 
-		i, err := o.expr(o.resolveName(arg, param), param.Type, param.Dir)
+		i, err := o.expr(arg, param, param.Type, param.Dir)
 		if err != nil {
 			o.errorf(arg.Pos(), "%v", err)
 			continue
@@ -1198,7 +1207,7 @@ func (o *objectAssembler) callParams(s *ast.CallStmt, opcode bytecodes.Opcode) (
 	first := opcode.Params[0]
 
 	if s.Op.Name == "CALL" {
-		subcall, err := resolveSubcall(o.resolveName(s.Args[0], first))
+		subcall, err := o.resolveSubcall(s.Args[0], first)
 		if err != nil {
 			return nil, err
 		}
