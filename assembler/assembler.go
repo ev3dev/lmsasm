@@ -1114,7 +1114,7 @@ func (o *objectAssembler) callStmt(s *ast.CallStmt) {
 
 		// CALL has an implicit argument after the name of the subcall
 		if n == 0 && s.Op.Name == "CALL" {
-			o.emit(emitUint8(uint8(len(params)-1), "param count"))
+			o.emit(newInstruction(lcBytes(primparConst, int32(len(params)-1)), "param count"))
 		}
 	}
 

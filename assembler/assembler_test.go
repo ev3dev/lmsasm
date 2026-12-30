@@ -537,6 +537,41 @@ func TestHandleOffset(t *testing.T) {
 	}
 }
 
+func TestCallParameterCount(t *testing.T) {
+	tests := []struct {
+		count int
+		want  []byte
+	}{
+		{0, []byte{0}},
+		{31, []byte{31}},
+		{32, []byte{0x81, 32}},
+		{127, []byte{0x81, 127}},
+		{128, []byte{0x82, 128, 0}},
+		{255, []byte{0x82, 255, 0}},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprint(tt.count), func(t *testing.T) {
+			var params strings.Builder
+			for i := range tt.count {
+				fmt.Fprintf(&params, "IN_8 a%d\n", i)
+			}
+			code := "vmthread main { CALL(s" + strings.Repeat(",1", tt.count) + ") }\nsubcall s {\n" + params.String() + "}"
+			p, err := assembleString(t, code)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// the opcode and the index of the object come first
+			if got := p.Objects[0].Instructions[2].Bytes; !bytes.Equal(got, tt.want) {
+				t.Errorf("caller: got % x, want % x", got, tt.want)
+			}
+			// this one is not encoded the same way as an argument
+			if got := p.Objects[1].Instructions[0].Bytes; !bytes.Equal(got, []byte{byte(tt.count)}) {
+				t.Errorf("subcall: got % x, want %02x", got, tt.count)
+			}
+		})
+	}
+}
+
 // Checks that each jump ends up at the right place after changing its size.
 func TestOptimizeLabels(t *testing.T) {
 	nops := func(n int) string { return strings.Repeat("NOP()\n", n) }
