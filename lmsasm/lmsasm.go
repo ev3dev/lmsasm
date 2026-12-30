@@ -7,6 +7,7 @@ package main
 import (
 	"flag"
 	"log"
+	"math"
 	"os"
 
 	"github.com/ev3dev/lmsasm/assembler"
@@ -24,6 +25,9 @@ func main() {
 	ev3g := flag.Bool("ev3g", false, "Enable EV3-G compiler quirks.")
 	flag.Parse()
 
+	if *version > math.MaxUint16 {
+		log.Fatalln("Version must not be greater than", math.MaxUint16)
+	}
 	if flag.NArg() == 0 {
 		log.Fatal("Missing input file name")
 	}

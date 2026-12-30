@@ -19,7 +19,7 @@ Compiles an lms bytecode file to lms2012 VM machine language.
 --support *vm*
 : The target VM bytecode definitions. This can be "official" for targeting the
 official LEGO firmware/VM, "xtended" for the RoboMatter/National Instruments
-extended firmware/VM or "comapt" for the ev3dev `lms2012-comapt` VM. The default
+extended firmware/VM or "compat" for the ev3dev `lms2012-compat` VM. The default
 is "official".
 
 --version *version*

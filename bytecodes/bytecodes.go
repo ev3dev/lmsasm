@@ -190,6 +190,14 @@ func Load(name string) (Defs, error) {
 // Scope returns a scope containing all of the supported names from the definitions
 // with the given name.
 func Scope(name string, support SupportType) (*ast.Scope, error) {
+	switch support {
+	case SupportTypeOfficial, SupportTypeXtended, SupportTypeCompat:
+		// OK
+	default:
+		return nil, fmt.Errorf("unknown support type %q, expecting %q, %q or %q", support,
+			SupportTypeOfficial, SupportTypeXtended, SupportTypeCompat)
+	}
+
 	defs, err := Load(name)
 	if err != nil {
 		return nil, err
