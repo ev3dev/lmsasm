@@ -486,6 +486,12 @@ func TestConstArgument(t *testing.T) {
 		{"IN_16 a", "0xFFFF", []byte{0x83, 0xff, 0xff, 0x00, 0x00}},
 		{"IN_16 a", "0x10000", nil},
 
+		// the VM uses these values for "not a number"
+		{"IN_8 a", "DATA8_NAN", []byte{0x82, 0x80, 0xff}},
+		{"IN_16 a", "DATA16_NAN", []byte{0x83, 0x00, 0x80, 0xff, 0xff}},
+		{"IN_32 a", "DATA32_NAN", []byte{0x83, 0x00, 0x00, 0x00, 0x80}},
+		{"IN_32 a", "!DATA32_NAN", []byte{0x83, 0x00, 0x00, 0x00, 0x80}},
+
 		// constants can't be used for out parameters
 		{"OUT_16 a", "0", nil},
 		{"OUT_16 a", "-1", nil},

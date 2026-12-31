@@ -234,11 +234,11 @@ defines:
     desc: DATAF  positive limit
 
   DATA8_NAN:
-    value: 0x80
+    value: -128
   DATA16_NAN:
-    value: 0x8000
+    value: -32768
   DATA32_NAN:
-    value: 0x80000000
+    value: -2147483648
   DATAF_NAN:
     value: 0x7FC00000
 
