@@ -379,6 +379,15 @@ func emitStringConst(value, qualifier string, paramType bytecodes.ParamType) (*I
 	return newInstruction(b, qualifier+" string"), nil
 }
 
+// checkConstDirection checks that a constant can be used as an argument for a
+// parameter with this direction.
+func checkConstDirection(direction bytecodes.Direction) error {
+	if direction != bytecodes.DirectionIn {
+		return fmt.Errorf("using constant for %s parameter", direction)
+	}
+	return nil
+}
+
 func emitEnum(value int32, paramType bytecodes.ParamType) (*Instruction, error) {
 	if err := checkIntParam(int64(value), false, paramType, "enum"); err != nil {
 		return nil, err
@@ -447,8 +456,8 @@ func (o *objectAssembler) expr(expr ast.Expr, param bytecodes.Param, paramType b
 	case *ast.Ident:
 		return o.identExpr(e, param, paramType, direction)
 	case *ast.BasicLit:
-		if direction != bytecodes.DirectionIn {
-			return nil, errors.New("using literal on out parameter")
+		if err := checkConstDirection(direction); err != nil {
+			return nil, err
 		}
 		switch e.Kind {
 		case token.INT:
@@ -466,6 +475,9 @@ func (o *objectAssembler) expr(expr ast.Expr, param bytecodes.Param, paramType b
 	case *ast.UnaryExpr:
 		return o.unaryExpr(e, param, paramType, direction)
 	case *ast.BinaryExpr:
+		if err := checkConstDirection(direction); err != nil {
+			return nil, err
+		}
 		// TODO: should handle types other than int
 		i, err := resolveConstInt(e)
 		if err != nil {
@@ -489,9 +501,15 @@ func (o *objectAssembler) identExpr(ident *ast.Ident, param bytecodes.Param, par
 		}
 	}
 	switch ident.Obj.Kind {
+	case ast.Obj, ast.Cmd, ast.Lbl:
+		if err := checkConstDirection(direction); err != nil {
+			return nil, err
+		}
+	}
+	switch ident.Obj.Kind {
 	case ast.Con:
-		if direction != bytecodes.DirectionIn {
-			return nil, errors.New("cannot use constant as argument to out parameter")
+		if err := checkConstDirection(direction); err != nil {
+			return nil, err
 		}
 		switch c := ident.Obj.Data.(type) {
 		case bytecodes.Define:
@@ -563,6 +581,9 @@ func (o *objectAssembler) unaryExpr(e *ast.UnaryExpr, param bytecodes.Param, par
 		lit, ok := e.X.(*ast.BasicLit)
 		if !ok {
 			return nil, errors.New("expecting literal")
+		}
+		if err := checkConstDirection(direction); err != nil {
+			return nil, err
 		}
 		switch lit.Kind {
 		case token.INT:

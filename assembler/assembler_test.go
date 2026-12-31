@@ -485,6 +485,24 @@ func TestConstArgument(t *testing.T) {
 		{"IN_8 a", "hex", []byte{0x82, 0xaa, 0x00}},
 		{"IN_16 a", "0xFFFF", []byte{0x83, 0xff, 0xff, 0x00, 0x00}},
 		{"IN_16 a", "0x10000", nil},
+
+		// constants can't be used for out parameters
+		{"OUT_16 a", "0", nil},
+		{"OUT_16 a", "-1", nil},
+		{"OUT_16 a", "+1", nil},
+		{"OUT_16 a", "(1 + 2)", nil},
+		{"OUT_16 a", "number", nil},
+		{"OUT_16 a", "DATA8_MAX", nil},
+		{"OUT_16 a", "STOP", nil},
+		{"OUT_16 a", "s", nil},
+		{"OUT_16 a", "object", nil},
+		{"OUT_16 a", "PLAY", nil},
+		{"OUT_16 a", "subcommand", nil},
+		{"OUT_16 a", "label", nil},
+		{"OUT_16 a", "!0", []byte{0x00}},
+		{"OUT_F a", "1.5F", nil},
+		{"OUT_F a", "-1.5F", nil},
+		{"OUT_S a 2", "'a'", nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.param+" "+tt.arg, func(t *testing.T) {
@@ -492,9 +510,11 @@ func TestConstArgument(t *testing.T) {
 define hex 0xAA
 define float 1.5F
 define string 'a'
+define object s
+define subcommand PLAY
 DATA16 variable
 define alias variable
-vmthread main { CALL(s,`+tt.arg+`) }
+vmthread main { label: CALL(s,`+tt.arg+`) }
 subcall s { `+tt.param+` }`)
 			if tt.want == nil {
 				if err == nil {
