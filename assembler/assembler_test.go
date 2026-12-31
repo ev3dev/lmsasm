@@ -475,6 +475,16 @@ func TestConstArgument(t *testing.T) {
 		{"IN_32 a", "0x100000000", nil},
 		{"IN_32 a", "4294967295", nil},
 		{"IN_F a", "1", nil},
+
+		// hex literals can use all of the bits
+		{"IN_8 a", "0x80", []byte{0x82, 0x80, 0x00}},
+		{"IN_8 a", "0xFF", []byte{0x82, 0xff, 0x00}},
+		{"IN_8 a", "!0xFF", []byte{0x82, 0xff, 0x00}},
+		{"IN_8 a", "0x100", nil},
+		{"IN_8 a", "-0x81", nil},
+		{"IN_8 a", "hex", []byte{0x82, 0xaa, 0x00}},
+		{"IN_16 a", "0xFFFF", []byte{0x83, 0xff, 0xff, 0x00, 0x00}},
+		{"IN_16 a", "0x10000", nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.param+" "+tt.arg, func(t *testing.T) {
