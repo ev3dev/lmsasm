@@ -380,9 +380,11 @@ func emitStringConst(value, qualifier string, paramType bytecodes.ParamType) (*I
 }
 
 // checkConstDirection checks that a constant can be used as an argument for a
-// parameter with this direction.
-func checkConstDirection(direction bytecodes.Direction) error {
-	if direction != bytecodes.DirectionIn {
+// parameter with this direction. The VM uses a temporary value for a number, so
+// nothing is overwritten if it is used for an inout parameter. Writing to a
+// string would overwrite the program.
+func checkConstDirection(direction bytecodes.Direction, isString bool) error {
+	if direction == bytecodes.DirectionOut || direction == bytecodes.DirectionInOut && isString {
 		return fmt.Errorf("using constant for %s parameter", direction)
 	}
 	return nil
@@ -456,7 +458,7 @@ func (o *objectAssembler) expr(expr ast.Expr, param bytecodes.Param, paramType b
 	case *ast.Ident:
 		return o.identExpr(e, param, paramType, direction)
 	case *ast.BasicLit:
-		if err := checkConstDirection(direction); err != nil {
+		if err := checkConstDirection(direction, e.Kind == token.STRING); err != nil {
 			return nil, err
 		}
 		switch e.Kind {
@@ -475,7 +477,7 @@ func (o *objectAssembler) expr(expr ast.Expr, param bytecodes.Param, paramType b
 	case *ast.UnaryExpr:
 		return o.unaryExpr(e, param, paramType, direction)
 	case *ast.BinaryExpr:
-		if err := checkConstDirection(direction); err != nil {
+		if err := checkConstDirection(direction, false); err != nil {
 			return nil, err
 		}
 		// TODO: should handle types other than int
@@ -502,17 +504,18 @@ func (o *objectAssembler) identExpr(ident *ast.Ident, param bytecodes.Param, par
 	}
 	switch ident.Obj.Kind {
 	case ast.Obj, ast.Cmd, ast.Lbl:
-		if err := checkConstDirection(direction); err != nil {
+		if err := checkConstDirection(direction, false); err != nil {
 			return nil, err
 		}
 	}
 	switch ident.Obj.Kind {
 	case ast.Con:
-		if err := checkConstDirection(direction); err != nil {
-			return nil, err
-		}
 		switch c := ident.Obj.Data.(type) {
 		case bytecodes.Define:
+			_, isString := c.Value.(string)
+			if err := checkConstDirection(direction, isString); err != nil {
+				return nil, err
+			}
 			switch v := c.Value.(type) {
 			case int:
 				return emitIntConst(strconv.Itoa(v), "define", paramType)
@@ -524,6 +527,9 @@ func (o *objectAssembler) identExpr(ident *ast.Ident, param bytecodes.Param, par
 				return nil, errors.New("unknown type in bytecode defines")
 			}
 		case bytecodes.EnumMember:
+			if err := checkConstDirection(direction, false); err != nil {
+				return nil, err
+			}
 			return emitEnum(c.Value, paramType)
 		case nil:
 			d := ident.Obj.Decl.(*ast.DefineSpec)
@@ -582,7 +588,7 @@ func (o *objectAssembler) unaryExpr(e *ast.UnaryExpr, param bytecodes.Param, par
 		if !ok {
 			return nil, errors.New("expecting literal")
 		}
-		if err := checkConstDirection(direction); err != nil {
+		if err := checkConstDirection(direction, false); err != nil {
 			return nil, err
 		}
 		switch lit.Kind {

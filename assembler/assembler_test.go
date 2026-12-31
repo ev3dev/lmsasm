@@ -503,6 +503,23 @@ func TestConstArgument(t *testing.T) {
 		{"OUT_F a", "1.5F", nil},
 		{"OUT_F a", "-1.5F", nil},
 		{"OUT_S a 2", "'a'", nil},
+		{"OUT_16 a", "alias", []byte{0x60}},
+
+		// numbers can be used for inout parameters, but not strings
+		{"IO_16 a", "0", []byte{0x00}},
+		{"IO_16 a", "(0)", []byte{0x00}},
+		{"IO_16 a", "-1", []byte{0x3f}},
+		{"IO_16 a", "(1 + 2)", []byte{0x03}},
+		{"IO_16 a", "number", []byte{0x05}},
+		{"IO_16 a", "DATA8_MAX", []byte{0x81, 0x7f}},
+		{"IO_16 a", "STOP", []byte{0x04}},
+		{"IO_16 a", "32768", nil},
+		{"IO_F a", "1.5F", []byte{0x83, 0x00, 0x00, 0xc0, 0x3f}},
+		{"IO_F a", "float", []byte{0x83, 0x00, 0x00, 0xc0, 0x3f}},
+		{"IO_F a", "1", nil},
+		{"IO_S a 2", "'a'", nil},
+		{"IO_S a 2", "string", nil},
+		{"IO_S a 2", "0", nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.param+" "+tt.arg, func(t *testing.T) {
