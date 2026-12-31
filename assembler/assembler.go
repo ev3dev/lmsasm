@@ -278,21 +278,22 @@ func lc4Bytes(flag byte, u uint32) []byte {
 	return binary.LittleEndian.AppendUint32([]byte{primparLong | flag | primpar4Bytes}, u)
 }
 
-// checkIntParam checks that the encoded integer b can be used as an argument
-// for a parameter of type paramType. kind describes the value.
-func checkIntParam(b []byte, paramType bytecodes.ParamType, kind string) error {
-	var maxLen int
+// checkIntParam checks that i can be used as an argument for a parameter of type
+// paramType. kind describes the value.
+func checkIntParam(i int64, paramType bytecodes.ParamType, kind string) error {
+	var lo, hi int64
 	switch paramType {
 	case bytecodes.ParamTypeInt8, bytecodes.ParamTypeNumberParams:
-		maxLen = 2
+		lo, hi = math.MinInt8, math.MaxInt8
 	case bytecodes.ParamTypeInt16:
-		maxLen = 3
+		lo, hi = math.MinInt16, math.MaxInt16
 	case bytecodes.ParamTypeInt32, bytecodes.ParamTypeVariable:
-		maxLen = 5
+		// can also be an unsigned value
+		lo, hi = math.MinInt32, math.MaxUint32
 	default:
 		return fmt.Errorf("using %s constant for non-integer parameter %v", kind, paramType)
 	}
-	if len(b) > maxLen {
+	if i < lo || i > hi {
 		return fmt.Errorf("%s value is too big for %v", kind, paramType)
 	}
 	return nil
@@ -300,7 +301,8 @@ func checkIntParam(b []byte, paramType bytecodes.ParamType, kind string) error {
 
 func emitIntConst(value, qualifier string, paramType bytecodes.ParamType) (*Instruction, error) {
 	var b []byte
-	if i, err := strconv.ParseInt(value, 0, 32); err == nil {
+	i, err := strconv.ParseInt(value, 0, 32)
+	if err == nil {
 		b = lcBytes(primparConst, int32(i))
 	} else if strings.HasPrefix(value, "0x") {
 		// Allow unsigned int, but only for hex literals
@@ -308,12 +310,13 @@ func emitIntConst(value, qualifier string, paramType bytecodes.ParamType) (*Inst
 		if err != nil {
 			return nil, err
 		}
+		i = int64(u)
 		b = lc4Bytes(primparConst, uint32(u))
 	} else {
 		return nil, err
 	}
 
-	if err := checkIntParam(b, paramType, "int"); err != nil {
+	if err := checkIntParam(i, paramType, "int"); err != nil {
 		return nil, err
 	}
 	return newInstruction(b, qualifier+" int"), nil
@@ -373,11 +376,10 @@ func emitStringConst(value, qualifier string, paramType bytecodes.ParamType) (*I
 }
 
 func emitEnum(value int32, paramType bytecodes.ParamType) (*Instruction, error) {
-	b := lcBytes(primparConst, value)
-	if err := checkIntParam(b, paramType, "enum"); err != nil {
+	if err := checkIntParam(int64(value), paramType, "enum"); err != nil {
 		return nil, err
 	}
-	return newInstruction(b, "enum"), nil
+	return newInstruction(lcBytes(primparConst, value), "enum"), nil
 }
 
 func emitVar(variable variableInfo, global bool, paramType bytecodes.ParamType) (*Instruction, error) {

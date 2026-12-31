@@ -456,6 +456,53 @@ func TestCall(t *testing.T) {
 	}
 }
 
+// Checks which constants can be used as an argument of a subcall.
+func TestConstArgument(t *testing.T) {
+	tests := []struct {
+		param string
+		arg   string
+		want  []byte // nil if there should be an error
+	}{
+		{"IN_8 a", "127", []byte{0x81, 0x7f}},
+		{"IN_8 a", "128", nil},
+		{"IN_8 a", "-128", []byte{0x82, 0x80, 0xff}},
+		{"IN_8 a", "-129", nil},
+		{"IN_16 a", "32767", []byte{0x82, 0xff, 0x7f}},
+		{"IN_16 a", "32768", nil},
+		{"IN_16 a", "-32768", []byte{0x83, 0x00, 0x80, 0xff, 0xff}},
+		{"IN_16 a", "-32769", nil},
+		{"IN_32 a", "0xFFFFFFFF", []byte{0x83, 0xff, 0xff, 0xff, 0xff}},
+		{"IN_32 a", "0x100000000", nil},
+		{"IN_32 a", "4294967295", nil},
+		{"IN_F a", "1", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.param+" "+tt.arg, func(t *testing.T) {
+			p, err := assembleString(t, `define number 5
+define hex 0xAA
+define float 1.5F
+define string 'a'
+DATA16 variable
+define alias variable
+vmthread main { CALL(s,`+tt.arg+`) }
+subcall s { `+tt.param+` }`)
+			if tt.want == nil {
+				if err == nil {
+					t.Error("expected an error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			// the opcode, the subcall and the number of parameters come first
+			if got := p.Objects[0].Instructions[3].Bytes; !bytes.Equal(got, tt.want) {
+				t.Errorf("got % x, want % x", got, tt.want)
+			}
+		})
+	}
+}
+
 // These used to silently wrap around.
 func TestOverflow(t *testing.T) {
 	nops := func(n int) string { return strings.Repeat("NOP()\n", n) }
