@@ -6657,7 +6657,7 @@ ops:
         desc: Device type id from typedata.rcf
         type: PAR8
         enum: *TYPE
-        dir: out
+        dir: in
 
   OUTPUT_RESET:
     desc: Resets the Tacho counts
